@@ -1065,6 +1065,21 @@ async function boot() {
   await refreshAll();
 }
 
+function normalizeListPayload(val, key = '') {
+  if (Array.isArray(val)) return val;
+  if (val && typeof val === 'object') {
+    if (key && Array.isArray(val[key])) return val[key];
+    if (Array.isArray(val.items)) return val.items;
+    if (Array.isArray(val.data)) return val.data;
+    if (Array.isArray(val.results)) return val.results;
+  }
+  return [];
+}
+
+function normalizeObjectPayload(val, fallback = {}) {
+  return (val && typeof val === 'object' && !Array.isArray(val)) ? val : fallback;
+}
+
 async function refreshAll(quiet = false) {
   state.loading = true;
   try {
@@ -1083,14 +1098,37 @@ async function refreshAll(quiet = false) {
         insights: '/v1/analytics/overview?days=30',
         productionStatus: '/v1/production/status'
       };
+      const arrayKeys = new Set(['accounts', 'campaigns', 'plans', 'content', 'jobs', 'production']);
       const settled = await Promise.allSettled(Object.entries(requests).map(async ([name, path]) => [name, await service(path)]));
       const failed = [];
       for (let i = 0; i < settled.length; i++) {
         const item = settled[i];
+        const key = Object.keys(requests)[i];
         if (item.status === 'fulfilled') {
-          state[item.value[0]] = item.value[1];
+          const val = item.value[1];
+          if (arrayKeys.has(key)) {
+            state[key] = normalizeListPayload(val, key);
+          } else if (key === 'ops') {
+            const obj = normalizeObjectPayload(val, {});
+            state.ops = { alerts: [], ...obj, alerts: Array.isArray(obj.alerts) ? obj.alerts : [] };
+          } else if (key === 'insights') {
+            const obj = normalizeObjectPayload(val, {});
+            state.insights = {
+              time_series: Array.isArray(obj.time_series) ? obj.time_series : [],
+              posts: Array.isArray(obj.posts) ? obj.posts : [],
+              groups: Array.isArray(obj.groups) ? obj.groups : [],
+              ...obj,
+              time_series: Array.isArray(obj.time_series) ? obj.time_series : [],
+              posts: Array.isArray(obj.posts) ? obj.posts : [],
+              groups: Array.isArray(obj.groups) ? obj.groups : []
+            };
+          } else if (key === 'productionStatus') {
+            state.productionStatus = normalizeObjectPayload(val, { renderer_configured: false, counts: {} });
+          } else {
+            state[key] = val;
+          }
         } else {
-          failed.push(Object.keys(requests)[i]);
+          failed.push(key);
         }
       }
       try {
@@ -1185,10 +1223,21 @@ async function refreshAll(quiet = false) {
       await resolveMedia();
     }
 
+    state.accounts = normalizeListPayload(state.accounts, 'accounts');
+    state.campaigns = normalizeListPayload(state.campaigns, 'campaigns');
+    state.plans = normalizeListPayload(state.plans, 'plans');
+    state.content = normalizeListPayload(state.content, 'content');
+    state.jobs = normalizeListPayload(state.jobs, 'jobs');
+    state.production = normalizeListPayload(state.production, 'production');
+    state.brands = normalizeListPayload(state.brands, 'brands');
+    state.workspaces = normalizeListPayload(state.workspaces, 'workspaces');
+    state.strategies = normalizeListPayload(state.strategies, 'strategies');
+    state.ops = normalizeObjectPayload(state.ops, { alerts: [] });
+
     if (!state.selectedCampaign || !state.campaigns.some(c => c.id === state.selectedCampaign)) {
       state.selectedCampaign = state.campaigns[0]?.id || '';
     }
-    state.alertCount = (state.ops.alerts || []).length + state.content.filter(c => c.status === 'draft').length + (state.notificationUnreadCount || 0);
+    state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
     render();
   } catch (err) {
     if (!quiet) toast(err.message, 'error');
@@ -1283,12 +1332,13 @@ function applyDemoData() {
 }
 
 async function resolveMedia() {
-  const needed = [...new Set(state.content.map(c => c.thumbnail_id || c.media_id).filter(Boolean))].slice(0, 24);
+  const contentList = Array.isArray(state.content) ? state.content : [];
+  const needed = [...new Set(contentList.map(c => c?.thumbnail_id || c?.media_id).filter(Boolean))].slice(0, 24);
   const pending = needed.filter(id => !state.media.has(id));
   await Promise.allSettled(pending.map(async id => {
     try {
       const asset = await service('/v1/assets/' + encodeURIComponent(id));
-      state.media.set(id, asset.preview_url || '');
+      state.media.set(id, asset?.preview_url || '');
     } catch {
       state.media.set(id, '');
     }
@@ -2649,9 +2699,9 @@ function renderCampaigns() {
   const chosenBrand = state.brandFilter;
   const statusFilter = state.campaignStatusFilter || 'all';
 
-  let campaigns = state.campaigns;
+  let campaigns = Array.isArray(state.campaigns) ? state.campaigns : [];
   if (chosenBrand !== 'all') {
-    campaigns = campaigns.filter(c => c.brands.includes(chosenBrand));
+    campaigns = campaigns.filter(c => (c.brands || []).includes(chosenBrand));
   }
   if (statusFilter !== 'all') {
     campaigns = campaigns.filter(c => c.status === statusFilter);
@@ -2701,10 +2751,11 @@ function renderCampaigns() {
     <!-- Campaign Cards (Grid or List) -->
     <div class="${isGrid ? 'media-card-grid' : 'wide-list'}">
       ${campaigns.length ? campaigns.map(c => {
-        const slots = state.plans.filter(p => p.campaign_id === c.id).flatMap(p => p.slots);
-        const posts = state.jobs.filter(p => (p.campaign_id || state.content.find(x => x.id === p.content_id)?.campaign_id) === c.id);
-        const avatarClass = c.objective === 'sales' ? 'gold' : c.objective === 'trust' ? 'clay' : '';
-        const avatarIcon = c.objective === 'sales' ? icon('trend') : c.objective === 'trust' ? icon('shield') : icon('target');
+        const slots = (state.plans || []).filter(p => p.campaign_id === c.id).flatMap(p => p.slots || []);
+        const posts = (state.jobs || []).filter(p => (p.campaign_id || (state.content || []).find(x => x.id === p.content_id)?.campaign_id) === c.id);
+        const objLabel = String(c.objective || 'awareness');
+        const avatarClass = objLabel === 'sales' ? 'gold' : objLabel === 'trust' ? 'clay' : '';
+        const avatarIcon = objLabel === 'sales' ? icon('trend') : objLabel === 'trust' ? icon('shield') : icon('target');
 
         if (isGrid) {
           return `
@@ -2716,7 +2767,7 @@ function renderCampaigns() {
                 </div>
                 <h3 style="font-size:18px; margin:0 0 6px; font-weight:750; color:var(--text-primary);">${e(c.name)}</h3>
                 <p style="font-size:14.5px; color:var(--text-muted); margin:0 0 14px;">
-                  ${e(c.objective.charAt(0).toUpperCase() + c.objective.slice(1))} objective · ${e(c.brands.map(brandName).join(' + '))}
+                  ${e(objLabel.charAt(0).toUpperCase() + objLabel.slice(1))} objective · ${e((c.brands || []).map(brandName).join(' + '))}
                 </p>
                 <div class="list-meta" style="flex-direction:column; align-items:flex-start; gap:6px; margin-bottom:18px;">
                   <span>${icon('grid')} ${slots.length} editorial slot(s)</span>
@@ -2745,7 +2796,7 @@ function renderCampaigns() {
             <div class="list-avatar ${avatarClass}">${avatarIcon}</div>
             <div class="list-main">
               <h3>${e(c.name)} ${tag(c.status)}</h3>
-              <p>${e(c.objective.charAt(0).toUpperCase() + c.objective.slice(1))} objective · ${e(c.brands.map(brandName).join(' + '))}</p>
+              <p>${e(objLabel.charAt(0).toUpperCase() + objLabel.slice(1))} objective · ${e((c.brands || []).map(brandName).join(' + '))}</p>
               <div class="list-meta">
                 <span>${icon('grid')} ${slots.length} editorial slots</span>
                 <span>${icon('send')} ${posts.length} publishing jobs</span>
@@ -2984,7 +3035,7 @@ function renderPlanner() {
     </div>
 
     <div class="slot-list" style="display:grid; gap:10px; margin-top:14px;">
-      ${plans.length ? plans.flatMap(p => p.slots.map(slot => {
+      ${plans.length ? plans.flatMap(p => (p.slots || []).map(slot => {
         const production = state.production.find(j => j.slot_id === slot.id);
         return `
           <article class="timeline-slot panel" style="padding:16px 20px; display:flex; gap:16px; align-items:center;">
@@ -7315,6 +7366,8 @@ if (typeof globalThis !== 'undefined') {
     handleForm,
     handleAction,
     render,
+    refreshAll,
+    resolveMedia,
     loadDemo
   };
 }

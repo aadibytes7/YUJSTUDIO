@@ -141,6 +141,39 @@ run().catch((err) => {
     throw new Error(`Expected single auto-created brand reused safely, got postCount=${postCount}, ids=${b1}/${b2}/${b3}`);
   }
   console.log('PASS: verified auto-brand creation deduplication across concurrent and repeated submissions.');
+
+  // Verify refreshAll/resolveMedia/renderers handle null 404/401 payloads and nullable fields without '.map' crashes
+  const liveCtx = {
+    console, Date, Intl, crypto: require('crypto'), URL, URLSearchParams, Promise, Map, Set, Array, Number, JSON, String, Object, RegExp, Math, Error, Boolean, Blob, FormData: class FormData {},
+    document: { title: '', getElementById: (id) => makeNode(id), addEventListener() {}, querySelectorAll() { return []; }, createElement() { return makeNode('el'); } },
+    window: { scrollTo() {}, prompt() { return null; } },
+    location: { protocol: 'http:' },
+    localStorage: { getItem() { return null; }, setItem() {}, removeItem() {} },
+    setTimeout() {}, clearTimeout() {}, confirm() { return true; },
+    fetch: async (url) => {
+      if (String(url).includes('/api/social/v1/campaigns')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ id: 'c1', name: 'Camp', objective: null, status: 'active', brands: null }] };
+      }
+      if (String(url).includes('/api/social/v1/plans')) {
+        return { ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => [{ id: 'p1', campaign_id: 'c1', slots: null }] };
+      }
+      return { ok: false, status: 404, headers: { get: () => 'application/json' }, json: async () => ({ detail: 'Not found' }) };
+    }
+  };
+  liveCtx.globalThis = liveCtx;
+  vm.createContext(liveCtx);
+  vm.runInContext(appSrc + '\nglobalThis.__nullRes = { env, state, refreshAll, resolveMedia, render, renderOverview, renderCampaigns, renderPlanner };', liveCtx);
+  const nr = liveCtx.__nullRes;
+  nr.env.mode = 'live';
+  await nr.refreshAll(true);
+  await nr.resolveMedia();
+  nr.renderOverview();
+  nr.renderCampaigns();
+  nr.renderPlanner();
+  if (!Array.isArray(nr.state.content) || !Array.isArray(nr.state.accounts) || !Array.isArray(nr.state.jobs)) {
+    throw new Error('Expected array normalization on 404/null social responses');
+  }
+  console.log('PASS: verified null/404 gateway payload normalization without TypeError on .map().');
 })().catch((err) => {
   console.error('FAIL:', err);
   process.exit(1);
