@@ -4235,7 +4235,7 @@ window.addEventListener("DOMContentLoaded", async () => {
 /* =========================================================
    GATEWAY PIPELINE UPLOAD FOR EXPORT MASTER PNG
 ========================================================= */
-const API_BASE_URL = 'https://yujstudio.onrender.com';
+const API_BASE_URL = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? '' : window.location.origin;
 
 const exportBtn = $("downloadBtn");
 if (exportBtn) {
@@ -4267,17 +4267,19 @@ if (exportBtn) {
         source: "engine15_standalone"
       }));
 
-      // 3. Fetch CSRF token and post to gateway
+      // 3. Fetch CSRF token and post to gateway via authenticated cookie session
       const sessionRes = await fetch(`${API_BASE_URL}/api/session`, { credentials: "include" });
       const sessionData = await sessionRes.json();
+      if (!sessionData.authenticated || !sessionData.csrf) {
+        throw new Error("Please sign in to YUJ Studio Console before uploading assets.");
+      }
 
       const response = await fetch(`${API_BASE_URL}/api/social/v1/assets`, {
         method: "POST",
         headers: {
-          "X-YUJ-Social-Key": "yuj_admin_secret_key_1234567890_v05",
-          "X-CSRF-Token": sessionData.csrf || ""
+          "X-CSRF-Token": sessionData.csrf
         },
-        credentials: "include", // Send session cookie across origins
+        credentials: "include",
         body: formData
       });
 

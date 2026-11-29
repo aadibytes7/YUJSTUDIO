@@ -63,6 +63,8 @@ yarn-error.log*
 *.db-wal
 *.sqlite
 *.sqlite3
+frontend/uploads/*
+!frontend/uploads/.gitkeep
 
 # Operating System & IDE
 .DS_Store

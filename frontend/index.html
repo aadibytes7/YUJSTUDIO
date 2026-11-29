@@ -25,6 +25,7 @@
     }
   </script>
   <script defer src="app.js"></script>
+  <script type="module" src="src/main.js"></script>
 </head>
 <body>
   <div class="shell" id="appShell">
@@ -47,11 +48,11 @@
       </div>
 
       <!-- Workspace switcher -->
-      <div class="workspace-switch" role="button" tabindex="0" title="Active workspace: YUJ Ecosystem">
-        <span class="workspace-icon">Y</span>
+      <div class="workspace-switch" id="workspaceSwitchBtn" data-action="open-workspace-switcher" role="button" tabindex="0" title="Switch or create SaaS workspace">
+        <span class="workspace-icon" id="workspaceSwitchGlyph">Y</span>
         <div class="workspace-copy">
-          <b>YUJ Ecosystem</b>
-          <small><span class="workspace-dot"></span>Marketing Command</small>
+          <b id="workspaceSwitchName">YUJ Ecosystem</b>
+          <small><span class="workspace-dot"></span><span id="workspaceSwitchMeta">PRO · OWNER</span></small>
         </div>
         <span class="chevron" aria-hidden="true">▾</span>
       </div>
@@ -114,9 +115,13 @@
             <span class="nav-label">Pipeline Health</span>
             <span class="nav-status-indicator pulse-indigo" id="sidebarHealthDot"></span>
           </button>
-          <button class="nav-item sidebar-stagger-item group" data-page="settings" type="button" style="--item-idx: 9;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
+          <button class="nav-item sidebar-stagger-item group" data-page="saas" type="button" style="--item-idx: 9;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
+            <i data-icon="users"></i>
+            <span class="nav-label">Team, Billing &amp; Agency</span>
+          </button>
+          <button class="nav-item sidebar-stagger-item group" data-page="settings" type="button" style="--item-idx: 10;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
             <i data-icon="sliders"></i>
-            <span class="nav-label">Connections & Settings</span>
+            <span class="nav-label">Connections &amp; Settings</span>
           </button>
         </nav>
       </div>

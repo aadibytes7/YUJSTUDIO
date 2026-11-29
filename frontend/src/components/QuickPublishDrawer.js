@@ -1,0 +1,399 @@
+import { listBrands, generateIntelligentCaptions, scoreContentQuality } from '../api/intelligence.js';
+import { listAccounts } from '../api/instagram.js';
+import {
+  approveContent,
+  createContentDraft,
+  getPublishJob,
+  publishNow,
+  schedulePublish,
+  submitForReview,
+} from '../api/publishing.js';
+import { formatMetaError } from '../utils/errors.js';
+import { renderAccountSelector } from './AccountSelector.js';
+import { uploadMediaFile } from './MediaUploader.js';
+import { renderPublishingStatus } from './PublishingStatus.js';
+
+const esc = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (s) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[s]));
+
+export function ensureQuickPublishDrawer() {
+  let dialog = document.getElementById('quickPublishDrawer');
+  if (dialog) return dialog;
+
+  dialog = document.createElement('dialog');
+  dialog.id = 'quickPublishDrawer';
+  dialog.className = 'qp-drawer';
+  dialog.setAttribute('closedby', 'any');
+  dialog.setAttribute('aria-labelledby', 'quickPublishTitle');
+
+  dialog.innerHTML = `
+    <div class="qp-drawer-inner">
+      <div class="qp-drawer-head">
+        <div>
+          <div class="eyebrow">UNIFIED INSTAGRAM WORKFLOW</div>
+          <h1 id="quickPublishTitle" style="font-size:20px;margin:2px 0 0;">Quick Publish Drawer</h1>
+        </div>
+        <button type="button" class="icon-btn" id="qpCloseBtn" aria-label="Close Quick Publish Drawer">×</button>
+      </div>
+
+      <div class="qp-drawer-body">
+        <div class="qp-dropzone" id="qpDropzone" tabindex="0">
+          <input type="file" id="qpFileInput" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime" multiple hidden />
+          <div id="qpDropLabel">
+            <strong>Drag &amp; drop Photo or Reel (MP4/MOV)</strong>
+            <div class="muted" style="font-size:12px;">Or click to browse · Select 2+ files for Carousel</div>
+          </div>
+          <div id="qpPreviewBox" class="qp-preview-box" hidden></div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label class="form-label" for="qpBrandSelect">
+            Brand Intelligence Profile
+            <select id="qpBrandSelect" name="brand_id">
+              <option value="">Workspace Default</option>
+            </select>
+          </label>
+          <label class="form-label" for="qpContentType">
+            Content Format
+            <select id="qpContentType" name="content_type">
+              <option value="image">Single Photo</option>
+              <option value="reel">Instagram Reel (MP4/MOV)</option>
+              <option value="carousel">Carousel (2–10 Items)</option>
+              <option value="story">Instagram Story</option>
+            </select>
+          </label>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label class="form-label" for="qpCaptionStyle">
+            Caption Approach
+            <select id="qpCaptionStyle" name="caption_style">
+              <option value="educational">Educational</option>
+              <option value="professional">Professional</option>
+              <option value="conversational">Conversational</option>
+              <option value="storytelling">Storytelling</option>
+              <option value="promotional">Promotional</option>
+              <option value="emotional">Emotional</option>
+              <option value="short_form">Short-form</option>
+            </select>
+          </label>
+          <label class="form-label" for="qpLanguage">
+            Language
+            <select id="qpLanguage" name="language">
+              <option value="">Brand Default</option>
+              <option value="en">English (en)</option>
+              <option value="hi">Hindi (hi)</option>
+              <option value="hinglish">Hinglish</option>
+              <option value="es">Spanish (es)</option>
+              <option value="fr">French (fr)</option>
+              <option value="de">German (de)</option>
+            </select>
+          </label>
+        </div>
+
+        <div>
+          <div class="form-label" style="margin-bottom:6px;">Target Instagram Account</div>
+          <div id="qpAccountContainer"><div class="muted">Loading connected accounts...</div></div>
+        </div>
+
+        <label class="form-label" for="qpCaption">
+          Caption
+          <textarea id="qpCaption" rows="4" maxlength="2200" placeholder="Enter topic or draft caption, then refine with Brand Intelligence..."></textarea>
+        </label>
+
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <input type="text" id="qpHashtags" placeholder="#hashtags (3–7 focused tags)" style="flex:1;min-width:180px;" />
+          <button type="button" class="btn btn-sm btn-subtle" id="qpSuggestBtn">AI Caption &amp; Hashtags</button>
+          <button type="button" class="btn btn-sm btn-subtle" id="qpScoreBtn">Score Quality</button>
+        </div>
+        <div id="qpQualityBox" class="qp-status-card" hidden></div>
+
+        <label class="form-label">
+          Dispatch Timing
+          <select id="qpTimingMode">
+            <option value="approval">Submit for Approval (Recommended)</option>
+            <option value="schedule">Schedule for Later (Requires Approval)</option>
+            <option value="now">Publish Now (Requires Approval)</option>
+          </select>
+        </label>
+
+        <div id="qpScheduleWrap" hidden>
+          <label class="form-label">
+            Scheduled Date &amp; Time (<span id="qpTzLabel"></span>)
+            <input type="datetime-local" id="qpScheduledAt" />
+          </label>
+        </div>
+
+        <div id="qpStatusRegion">${renderPublishingStatus({ stage: 'IDLE' })}</div>
+      </div>
+
+      <div class="qp-drawer-foot">
+        <button type="button" class="btn btn-subtle" id="qpCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary" id="qpSubmitBtn">Upload &amp; Submit</button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(dialog);
+
+  // Light-dismiss fallback for browsers without <dialog closedby="any">
+  if (!('closedBy' in HTMLDialogElement.prototype)) {
+    let pressedOutside = false;
+    const isOutside = (ev) => {
+      const r = dialog.getBoundingClientRect();
+      return ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom;
+    };
+    dialog.addEventListener('pointerdown', (ev) => {
+      pressedOutside = isOutside(ev);
+    });
+    dialog.addEventListener('pointerup', (ev) => {
+      if (pressedOutside && isOutside(ev)) dialog.close();
+    });
+  }
+
+  let selectedFiles = [];
+  const dropzone = dialog.querySelector('#qpDropzone');
+  const fileInput = dialog.querySelector('#qpFileInput');
+  const previewBox = dialog.querySelector('#qpPreviewBox');
+  const typeSelect = dialog.querySelector('#qpContentType');
+  const timingSelect = dialog.querySelector('#qpTimingMode');
+  const scheduleWrap = dialog.querySelector('#qpScheduleWrap');
+  const statusRegion = dialog.querySelector('#qpStatusRegion');
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  dialog.querySelector('#qpTzLabel').textContent = tz;
+
+  const setStatus = (opts) => {
+    statusRegion.innerHTML = renderPublishingStatus(opts);
+  };
+
+  const handleFiles = (files) => {
+    selectedFiles = Array.from(files || []).slice(0, 10);
+    if (!selectedFiles.length) return;
+    if (selectedFiles.length > 1) {
+      typeSelect.value = 'carousel';
+    } else if (selectedFiles[0].type.startsWith('video/')) {
+      typeSelect.value = 'reel';
+    } else {
+      typeSelect.value = 'image';
+    }
+
+    previewBox.hidden = false;
+    const first = selectedFiles[0];
+    const objUrl = URL.createObjectURL(first);
+    previewBox.innerHTML = first.type.startsWith('video/')
+      ? `<video src="${esc(objUrl)}" controls muted style="max-height:140px;border-radius:8px;"></video><div>${esc(first.name)} (${selectedFiles.length} file(s))</div>`
+      : `<img src="${esc(objUrl)}" alt="Media preview" style="max-height:140px;border-radius:8px;object-fit:cover;" /><div>${esc(first.name)} (${selectedFiles.length} file(s))</div>`;
+  };
+
+  dropzone.addEventListener('click', () => fileInput.click());
+  dropzone.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' || ev.key === ' ') {
+      ev.preventDefault();
+      fileInput.click();
+    }
+  });
+  dropzone.addEventListener('dragover', (ev) => {
+    ev.preventDefault();
+    dropzone.classList.add('dragover');
+  });
+  dropzone.addEventListener('dragleave', () => dropzone.classList.remove('dragover'));
+  dropzone.addEventListener('drop', (ev) => {
+    ev.preventDefault();
+    dropzone.classList.remove('dragover');
+    handleFiles(ev.dataTransfer?.files);
+  });
+  fileInput.addEventListener('change', () => handleFiles(fileInput.files));
+
+  timingSelect.addEventListener('change', () => {
+    scheduleWrap.hidden = timingSelect.value !== 'schedule';
+  });
+
+  dialog.querySelector('#qpCloseBtn').addEventListener('click', () => dialog.close());
+  dialog.querySelector('#qpCancelBtn').addEventListener('click', () => dialog.close());
+
+  dialog.querySelector('#qpSuggestBtn').addEventListener('click', async () => {
+    const captionEl = dialog.querySelector('#qpCaption');
+    const hashEl = dialog.querySelector('#qpHashtags');
+    const brandId = dialog.querySelector('#qpBrandSelect')?.value || '';
+    const style = dialog.querySelector('#qpCaptionStyle')?.value || 'educational';
+    const lang = dialog.querySelector('#qpLanguage')?.value || null;
+    try {
+      const res = await generateIntelligentCaptions({
+        topic: captionEl.value.trim() || 'Brand story & practical takeaways',
+        brand: brandId ? '' : 'YUJ Studio',
+        brand_id: brandId || null,
+        styles: [style],
+        language: lang,
+        content_type: typeSelect.value,
+      });
+      if (res.variants?.length) captionEl.value = res.variants[0].caption;
+      else if (res.captions?.length) captionEl.value = res.captions[0];
+      if (res.hashtags?.length) hashEl.value = res.hashtags.join(' ');
+    } catch (err) {
+      setStatus({ stage: 'FAILED', detail: formatMetaError(err) });
+    }
+  });
+
+  dialog.querySelector('#qpScoreBtn').addEventListener('click', async () => {
+    const qBox = dialog.querySelector('#qpQualityBox');
+    const caption = dialog.querySelector('#qpCaption').value.trim();
+    const rawTags = dialog.querySelector('#qpHashtags').value.trim();
+    const hashtags = rawTags ? rawTags.split(/[\s,]+/).filter(Boolean) : [];
+    const brandId = dialog.querySelector('#qpBrandSelect')?.value || null;
+    try {
+      const score = await scoreContentQuality({
+        brand_id: brandId,
+        content_type: typeSelect.value,
+        caption,
+        hashtags,
+      });
+      qBox.hidden = false;
+      const sugs = (score.suggestions || []).slice(0, 3).map((s) => `<li>${esc(s)}</li>`).join('');
+      qBox.innerHTML = `
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+          <strong>Quality Audit: ${esc(score.overall_score)}/100</strong>
+          <span class="qp-stage-pill">${esc(String(score.readiness_level || '').toUpperCase())} · Human Review Gate</span>
+        </div>
+        ${sugs ? `<ul class="ig-conversion-steps">${sugs}</ul>` : '<div class="muted" style="font-size:12px;margin-top:4px;">No structural issues flagged. Still requires explicit human approval.</div>'}
+      `;
+    } catch (err) {
+      setStatus({ stage: 'FAILED', detail: formatMetaError(err) });
+    }
+  });
+
+  dialog.querySelector('#qpSubmitBtn').addEventListener('click', async () => {
+    const submitBtn = dialog.querySelector('#qpSubmitBtn');
+    const caption = dialog.querySelector('#qpCaption').value.trim();
+    const rawTags = dialog.querySelector('#qpHashtags').value.trim();
+    const hashtags = rawTags ? rawTags.split(/[\s,]+/).filter(Boolean) : [];
+    const contentType = typeSelect.value;
+    const timing = timingSelect.value;
+    const brandId = dialog.querySelector('#qpBrandSelect')?.value || null;
+    const language = dialog.querySelector('#qpLanguage')?.value || 'en';
+    const accountIds = Array.from(dialog.querySelectorAll('input[name="qp_account_ids"]:checked')).map((el) => el.value);
+
+    if (!selectedFiles.length) {
+      setStatus({ stage: 'FAILED', detail: 'Please attach at least one photo or video.' });
+      return;
+    }
+    if (contentType === 'carousel' && selectedFiles.length < 2) {
+      setStatus({ stage: 'FAILED', detail: 'Carousel posts require at least 2 files.' });
+      return;
+    }
+    if ((timing === 'now' || timing === 'schedule') && !accountIds.length) {
+      setStatus({ stage: 'FAILED', detail: 'Select a connected Instagram account.' });
+      return;
+    }
+
+    submitBtn.disabled = true;
+    try {
+      const uploadedAssets = [];
+      for (const f of selectedFiles) {
+        const asset = await uploadMediaFile({
+          file: f,
+          onStage: (st) => setStatus({ stage: st, uploadPct: st === 'UPLOADING' ? 0 : null }),
+          onProgress: (pct) => setStatus({ stage: 'UPLOADING', uploadPct: pct }),
+        });
+        uploadedAssets.push(asset);
+      }
+
+      const draft = await createContentDraft({
+        brand_id: brandId || null,
+        content_type: contentType,
+        caption,
+        hashtags,
+        language: language || 'en',
+        media_asset_id: contentType === 'carousel' ? null : uploadedAssets[0].id,
+        carousel_asset_ids: contentType === 'carousel' ? uploadedAssets.map((a) => a.id) : [],
+      });
+
+      if (timing === 'approval') {
+        await submitForReview(draft.id);
+        setStatus({
+          stage: 'AWAITING_APPROVAL',
+          detail: 'Draft uploaded and submitted to the human Review Queue.',
+        });
+        window.dispatchEvent(new CustomEvent('yuj:refresh'));
+        return;
+      }
+
+      // If user explicitly chooses Schedule or Publish Now, attempt approval if authorized reviewer/admin
+      await submitForReview(draft.id);
+      try {
+        await approveContent(draft.id, 'Approved via Quick Publish Drawer');
+      } catch (aprErr) {
+        setStatus({
+          stage: 'AWAITING_APPROVAL',
+          detail: formatMetaError(aprErr),
+        });
+        window.dispatchEvent(new CustomEvent('yuj:refresh'));
+        return;
+      }
+
+      if (timing === 'schedule') {
+        const dtVal = dialog.querySelector('#qpScheduledAt').value;
+        if (!dtVal) throw new Error('Select a future date and time.');
+        const iso = new Date(dtVal).toISOString();
+        const jobs = await schedulePublish({
+          contentId: draft.id,
+          accountIds,
+          scheduledAt: iso,
+          timezone: tz,
+        });
+        setStatus({
+          stage: 'SCHEDULED',
+          detail: `Scheduled ${jobs.length} Instagram job(s) for ${new Date(dtVal).toLocaleString()}.`,
+        });
+        window.dispatchEvent(new CustomEvent('yuj:refresh'));
+      } else {
+        setStatus({ stage: 'PUBLISHING' });
+        const res = await publishNow({ contentId: draft.id, accountIds });
+        const job = res.jobs?.[0];
+        if (job?.status === 'PUBLISHED') {
+          setStatus({
+            stage: 'PUBLISHED',
+            detail: `Published to Instagram (Media ID: ${job.remote_media_id}).`,
+            permalink: job.permalink || '',
+          });
+        } else if (job?.status === 'UNCERTAIN') {
+          setStatus({ stage: 'UNCERTAIN', detail: job.error || 'Publish outcome uncertain; check job reconciliation.' });
+        } else {
+          // Poll briefly if still processing
+          if (job?.id) {
+            const latest = await getPublishJob(job.id);
+            setStatus({
+              stage: latest.status || 'FAILED',
+              detail: formatMetaError(latest.error || 'Publishing did not complete.'),
+              permalink: latest.permalink || '',
+            });
+          } else {
+            setStatus({ stage: 'FAILED', detail: formatMetaError(res.error || 'Publishing failed.') });
+          }
+        }
+        window.dispatchEvent(new CustomEvent('yuj:refresh'));
+      }
+    } catch (err) {
+      setStatus({ stage: 'FAILED', detail: formatMetaError(err) });
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  return dialog;
+}
+
+export async function openQuickPublishDrawer() {
+  const dialog = ensureQuickPublishDrawer();
+  const accBox = dialog.querySelector('#qpAccountContainer');
+  const brandSel = dialog.querySelector('#qpBrandSelect');
+  dialog.showModal();
+  try {
+    const [accounts, brands] = await Promise.all([listAccounts(), listBrands().catch(() => [])]);
+    accBox.innerHTML = renderAccountSelector(accounts);
+    if (brandSel && Array.isArray(brands)) {
+      brandSel.innerHTML = '<option value="">Workspace Default</option>' + brands.map((b) => `<option value="${esc(b.id)}">${esc(b.name)}</option>`).join('');
+    }
+  } catch (err) {
+    accBox.innerHTML = `<div class="notice error">${esc(formatMetaError(err))}</div>`;
+  }
+}

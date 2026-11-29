@@ -167,6 +167,7 @@ const state = {
   loading: false,
   data: null,
   accounts: [],
+  brands: [],
   campaigns: [],
   plans: [],
   content: [],
@@ -175,6 +176,16 @@ const state = {
   ops: {},
   insights: {},
   renderer: {},
+  strategies: [],
+  activeStrategy: null,
+  activeBrief: null,
+  activeCaptions: null,
+  selectedCaptionStyle: 'educational',
+  contentScores: {},
+  contentVersions: {},
+  learning: null,
+  learningBrand: 'all',
+  intelBrand: '',
   media: new Map(),
   selectedCampaign: '',
   campaignsViewMode: 'grid', // 'grid' | 'list'
@@ -196,6 +207,24 @@ const state = {
   search: '',
   user: 'Workspace Admin',
   csrf: '',
+  workspaceId: '',
+  role: 'OWNER',
+  brandAccessMode: 'all',
+  workspaces: [],
+  saasTab: 'workspaces',
+  membersData: { members: [], invitations: [] },
+  plansData: { plans: [], stripe_configured: false },
+  entitlements: null,
+  reviewLinks: [],
+  agencyReport: null,
+  sharedCalendar: [],
+  notifications: [],
+  notificationUnreadCount: 0,
+  notificationPrefs: null,
+  auditData: null,
+  privacySettings: null,
+  lastCreatedInvite: null,
+  lastCreatedReviewLink: null,
   alertCount: 0,
   plannerBrand: '',
   plannerPlatform: 'instagram',
@@ -519,6 +548,80 @@ function freshDemo() {
   }));
 
   return {
+    brands: [
+      {
+        id: foundation,
+        slug: foundation,
+        name: 'YUJ Foundation',
+        description: 'Community-led holistic life education and inquiry-based weekend learning workshops.',
+        approval_required: true,
+        timezone: 'Asia/Kolkata',
+        profile: {
+          configured: true,
+          identity_summary: 'YUJ Foundation partners with parents and educators to nurture practical critical thinking in children.',
+          target_audience: 'Parents of school-age children (ages 7–15) and community educators in urban & semi-urban India',
+          industry: 'Life Education & Non-Profit Learning',
+          brand_voice: 'Warm, reflective, grounded, practical',
+          tone_guidelines: 'Ask thoughtful questions, cite real classroom exercises, never lecture or hype.',
+          content_pillars: ['Life Education Dialogues', 'Weekend Inquiry Labs', 'Parent-Child Reflection'],
+          products_services: ['Saturday Community Sessions', 'Family Reflection Guides'],
+          competitors: ['Conventional Coaching Chains'],
+          visual_identity: 'Warm forest-green backgrounds, hand-drawn framing lines, authentic candid workshop photos',
+          brand_colors: ['#1F5E4B', '#E68A3E', '#F7F3EA'],
+          logo_url: 'assets/engine15-sample.png',
+          content_restrictions: 'guaranteed grades, exam topper, 100% pass, miracle intelligence',
+          preferred_language: 'en'
+        }
+      },
+      {
+        id: crack,
+        slug: crack,
+        name: 'YUJ GreenBuild',
+        description: 'Weather-resistant crack-filler compounds and practical masonry repair guidance.',
+        approval_required: true,
+        timezone: 'Asia/Kolkata',
+        profile: {
+          configured: true,
+          identity_summary: 'YUJ GreenBuild builds durable structural crack fillers engineered for monsoon-exposed walls.',
+          target_audience: 'Homeowners, civil contractors, and facility engineers troubleshooting dampness and plaster cracks',
+          industry: 'Building Materials & Civil Repair',
+          brand_voice: 'Technical, clear, straightforward, field-tested',
+          tone_guidelines: 'Lead with repair diagnostics and surface preparation before mentioning SKUs.',
+          content_pillars: ['Wall Diagnostics 101', 'Monsoon Waterproofing Prep', 'Contractor Field Checks'],
+          products_services: ['YUJ Flexible Crack Filler', 'Exterior Damp-Shield Primer'],
+          competitors: ['Legacy Acrylic Putty Brands'],
+          visual_identity: 'High-contrast site photography, structural diagram overlays, clean safety amber accents',
+          brand_colors: ['#1C3D5A', '#D97706', '#F8FAFC'],
+          logo_url: '',
+          content_restrictions: 'permanent zero maintenance, unbreakable forever, chemical-free miracle',
+          preferred_language: 'hinglish'
+        }
+      },
+      {
+        id: world,
+        slug: world,
+        name: 'YUJ World',
+        description: 'Community-first retail partner network connecting ethical makers and neighborhood shops.',
+        approval_required: true,
+        timezone: 'Asia/Kolkata',
+        profile: {
+          configured: true,
+          identity_summary: 'YUJ World connects local retailers with curated sustainable household essentials.',
+          target_audience: 'Independent neighborhood store owners and ethical product entrepreneurs',
+          industry: 'Community Commerce & Retail Network',
+          brand_voice: 'Collaborative, practical, entrepreneurial, trustworthy',
+          tone_guidelines: 'Highlight real store owners, transparent margins, and community resilience.',
+          content_pillars: ['Neighborhood Retailer Spotlights', 'Sustainable Supply Transparency', 'Shelf Storytelling'],
+          products_services: ['YUJ Partner Retail Onboarding', 'Curated Eco-Pack Distribution'],
+          competitors: ['Dark-Store Quick-Commerce Giants'],
+          visual_identity: 'Clean storefront portraiture with deep indigo framing and teal data highlights',
+          brand_colors: ['#4A3478', '#18C99A', '#111827'],
+          logo_url: '',
+          content_restrictions: 'get rich quick, passive income guaranteed',
+          preferred_language: 'en'
+        }
+      }
+    ],
     accounts: accountList,
     campaigns: [campaign1, campaign2, campaign3],
     plans: [{
@@ -543,7 +646,87 @@ function freshDemo() {
       generation_id: 'gen-engine15-001',
       variant_id: 'default',
       created_at: dt(-1)
-    }]
+    }],
+    strategies: [],
+    briefs: [],
+    workspaces: [
+      {
+        id: 'wks-demo-agency',
+        name: 'YUJ Ecosystem Agency',
+        slug: 'yuj-ecosystem-agency',
+        kind: 'agency',
+        client_name: null,
+        plan_tier: 'AGENCY',
+        subscription_status: 'active',
+        your_role: 'OWNER',
+        brand_access_mode: 'all',
+        privacy_settings: { export_redact_secrets: true, audit_retention_days: 90, pii_masking: false }
+      },
+      {
+        id: 'wks-demo-client-1',
+        name: 'Ahaar Organics · Client Portal',
+        slug: 'ahaar-organics-client',
+        kind: 'client',
+        client_name: 'Ahaar Organics',
+        plan_tier: 'PRO',
+        subscription_status: 'active',
+        your_role: 'OWNER',
+        brand_access_mode: 'all',
+        privacy_settings: { export_redact_secrets: true, audit_retention_days: 90, pii_masking: true }
+      }
+    ],
+    membersData: {
+      members: [
+        { user_id: 'usr-owner-1', email: 'owner@yuj.studio', full_name: 'Aarav Lead', role: 'OWNER', brand_access_mode: 'all', brand_permissions: [] },
+        { user_id: 'usr-editor-1', email: 'maya.editor@yuj.studio', full_name: 'Maya Strategist', role: 'EDITOR', brand_access_mode: 'restricted', brand_permissions: [{ brand_id: foundation, can_view: true, can_edit: true, can_approve: false, can_publish: true }] },
+        { user_id: 'usr-approver-1', email: 'client.reviewer@ahaar.in', full_name: 'Rohan Approver', role: 'APPROVER', brand_access_mode: 'restricted', brand_permissions: [{ brand_id: foundation, can_view: true, can_edit: false, can_approve: true, can_publish: false }] },
+        { user_id: 'usr-viewer-1', email: 'analyst@yuj.studio', full_name: 'Neha Analyst', role: 'VIEWER', brand_access_mode: 'all', brand_permissions: [] }
+      ],
+      invitations: [
+        { id: 'inv-demo-1', email: 'partner@yuj.studio', role: 'ADMIN', status: 'pending', expires_at: dt(5), created_at: dt(-1) }
+      ]
+    },
+    notifications: [
+      { id: 'ntf-1', event_type: 'content_awaiting_approval', severity: 'info', title: 'Draft awaiting approval', message: 'Saturday Programme draft is waiting in the Review Queue.', read: false, email_status: 'unconfigured', created_at: dt(-1) },
+      { id: 'ntf-2', event_type: 'post_published', severity: 'success', title: 'Post published to Instagram', message: 'Education post published cleanly (META-IG-20261027-04).', read: true, email_status: 'unconfigured', created_at: dt(-2) }
+    ],
+    notificationPrefs: {
+      in_app_enabled: true,
+      email_enabled: false,
+      email_address: 'owner@yuj.studio',
+      email_provider_configured: false,
+      events: {
+        content_awaiting_approval: true,
+        content_approved: true,
+        content_rejected: true,
+        post_published: true,
+        publishing_failed: true,
+        instagram_token_expiring: true,
+        account_disconnected: true,
+        scheduled_job_failed: true
+      }
+    },
+    reviewLinks: [
+      { id: 'rev-demo-1', title: 'October Foundation Batch Review', brand_id: foundation, content_ids: ['draft-education'], allow_decision: true, expires_at: dt(7), revoked: false, created_at: dt(-1) }
+    ],
+    auditData: {
+      monitoring: { accounts_total: 7, accounts_needing_reauth: 0, failed_or_uncertain_jobs: 1 },
+      audit_logs: [
+        { id: 'aud-1', user_email: 'owner@yuj.studio', action: 'workspace_created', resource_type: 'workspace', resource_id: 'wks-demo-agency', created_at: dt(-5) },
+        { id: 'aud-2', user_email: 'maya.editor@yuj.studio', action: 'content_created', resource_type: 'content', resource_id: 'draft-education', created_at: dt(-1) }
+      ],
+      account_history: [
+        { id: 'aud-ig-1', action: 'instagram_oauth_connected', resource_id: 'ig-foundation-demo', actor: 'owner@yuj.studio', created_at: dt(-10) }
+      ],
+      publishing_history: jobs.slice(0, 6).map(j => ({
+        job_id: j.id,
+        status: String(j.status || 'scheduled').toUpperCase(),
+        remote_media_id: j.remote_post_id || null,
+        retry_count: 0,
+        scheduled_at: j.run_at,
+        published_at: j.published_at || null
+      }))
+    }
   };
 }
 
@@ -552,6 +735,14 @@ function loadDemo() {
     const data = localStorage.getItem(DEMO_KEY);
     const parsed = data ? JSON.parse(data) : null;
     if (parsed?.accounts && parsed?.campaigns && parsed.campaigns.length >= 3) {
+      const seed = freshDemo();
+      if (!Array.isArray(parsed.brands) || !parsed.brands.length) parsed.brands = seed.brands;
+      if (!Array.isArray(parsed.workspaces)) parsed.workspaces = seed.workspaces;
+      if (!parsed.membersData) parsed.membersData = seed.membersData;
+      if (!Array.isArray(parsed.notifications)) parsed.notifications = seed.notifications;
+      if (!parsed.notificationPrefs) parsed.notificationPrefs = seed.notificationPrefs;
+      if (!Array.isArray(parsed.reviewLinks)) parsed.reviewLinks = seed.reviewLinks;
+      if (!parsed.auditData) parsed.auditData = seed.auditData;
       return parsed;
     }
   } catch {}
@@ -740,13 +931,10 @@ function demoInsights() {
 // 5. GATEWAY CLIENT (LIVE REST / CORS ISOLATION)
 // --------------------------------------------------------------------------
 const API_BASE_URL = (() => {
-  if (typeof window !== 'undefined' && window.location?.hostname) {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') return '';
+  if (typeof window !== 'undefined' && window.__YUJ_API_BASE__) {
+    return String(window.__YUJ_API_BASE__).replace(/\/$/, '');
   }
-  if (typeof location !== 'undefined' && location.hostname) {
-    if (location.hostname === 'localhost' || location.hostname === '127.0.0.1') return '';
-  }
-  return 'https://yujstudio.onrender.com';
+  return '';
 })();
 
 async function gatewayFetch(path, options = {}) {
@@ -757,9 +945,10 @@ async function gatewayFetch(path, options = {}) {
   if (options.method && options.method !== 'GET' && typeof state !== 'undefined' && state.csrf) {
     headers['X-CSRF-Token'] = state.csrf;
   }
-
-  // Pass admin key to authenticate gateway proxy requests
-  headers['X-YUJ-Social-Key'] = 'yuj_admin_secret_key_1234567890_v05';
+  const isAuthBootstrap = /^\/api\/(?:config|session|login|logout|auth\/)/.test(path);
+  if (!isAuthBootstrap && typeof state !== 'undefined' && state.workspaceId && !headers['X-YUJ-Workspace-Id']) {
+    headers['X-YUJ-Workspace-Id'] = state.workspaceId;
+  }
 
   let res;
   try {
@@ -798,7 +987,15 @@ async function gatewayFetch(path, options = {}) {
   }
 
   if (!res.ok) {
-    let message = body?.detail || body?.error || body?.message || `Request failed (${res.status})`;
+    if (res.status === 403 && body?.detail === 'Access to requested workspace is denied' && typeof state !== 'undefined') {
+      state.workspaceId = '';
+      if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId('');
+    }
+    if (res.status === 402 && body?.detail && typeof body.detail === 'object' && body.detail.upgrade_required) {
+      if (typeof showUpgradePromptModal === 'function') showUpgradePromptModal(body.detail);
+      throw new Error(body.detail.message || 'Workspace plan quota exceeded.');
+    }
+    let message = body?.detail?.message || body?.detail || body?.error || body?.message || `Request failed (${res.status})`;
     if (typeof message !== 'string') message = JSON.stringify(message);
     throw new Error(message);
   }
@@ -842,9 +1039,17 @@ async function boot() {
   } catch {}
 
   if (env.mode === 'live') {
+    state.workspaceId = '';
+    if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId('');
     try {
       const ses = await gatewayFetch('/api/session');
       state.csrf = ses?.csrf || '';
+      state.workspaceId = ses?.workspace_id || '';
+      state.role = ses?.role || 'VIEWER';
+      state.brandAccessMode = ses?.brand_access_mode || 'all';
+      if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+        window.__yujSyncAuth(state.csrf, env.mode, !!ses?.authenticated, state.workspaceId);
+      }
       if (!ses?.authenticated) {
         $('loginOverlay')?.classList.remove('hidden');
         return;
@@ -854,6 +1059,8 @@ async function boot() {
       $('loginOverlay')?.classList.remove('hidden');
       return;
     }
+  } else if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+    window.__yujSyncAuth('', env.mode, false, '');
   }
   await refreshAll();
 }
@@ -886,6 +1093,82 @@ async function refreshAll(quiet = false) {
           failed.push(Object.keys(requests)[i]);
         }
       }
+      try {
+        const [
+          brandsList,
+          learningData,
+          strategiesList,
+          wksList,
+          plansRes,
+          entRes,
+          membersRes,
+          notifRes,
+          prefRes,
+          revLinksRes,
+          agencyRepRes,
+          sharedCalRes,
+          privRes,
+          monRes,
+        ] = await Promise.allSettled([
+          gatewayFetch('/api/v1/brands'),
+          gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')),
+          gatewayFetch('/api/v1/intelligence/strategies'),
+          gatewayFetch('/api/v1/workspaces'),
+          gatewayFetch('/api/v1/billing/plans'),
+          gatewayFetch('/api/v1/billing/entitlements'),
+          gatewayFetch('/api/v1/workspaces/members'),
+          gatewayFetch('/api/v1/notifications'),
+          gatewayFetch('/api/v1/notifications/preferences'),
+          gatewayFetch('/api/v1/agency/review-links'),
+          gatewayFetch('/api/v1/agency/report'),
+          gatewayFetch('/api/v1/agency/shared-calendar'),
+          gatewayFetch('/api/v1/privacy/settings'),
+          gatewayFetch('/api/v1/admin/monitoring'),
+        ]);
+        if (brandsList.status === 'fulfilled' && Array.isArray(brandsList.value)) state.brands = brandsList.value;
+        if (learningData.status === 'fulfilled' && learningData.value) state.learning = learningData.value;
+        if (strategiesList.status === 'fulfilled' && Array.isArray(strategiesList.value)) state.strategies = strategiesList.value;
+        if (wksList.status === 'fulfilled' && wksList.value) {
+          state.workspaces = wksList.value.workspaces || [];
+          state.workspaceId = wksList.value.active_workspace_id || state.workspaceId || state.workspaces[0]?.id || '';
+          const activeWks = state.workspaces.find(w => w.id === state.workspaceId);
+          if (activeWks?.your_role) state.role = activeWks.your_role;
+          if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
+        }
+        if (plansRes.status === 'fulfilled' && plansRes.value) state.plansData = plansRes.value;
+        if (entRes.status === 'fulfilled' && entRes.value) state.entitlements = entRes.value;
+        if (membersRes.status === 'fulfilled' && membersRes.value) state.membersData = membersRes.value;
+        if (notifRes.status === 'fulfilled' && notifRes.value) {
+          state.notifications = notifRes.value.notifications || [];
+          state.notificationUnreadCount = notifRes.value.unread_count || 0;
+        }
+        if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
+        if (revLinksRes.status === 'fulfilled' && Array.isArray(revLinksRes.value)) state.reviewLinks = revLinksRes.value;
+        if (agencyRepRes.status === 'fulfilled' && agencyRepRes.value) state.agencyReport = agencyRepRes.value;
+        if (sharedCalRes.status === 'fulfilled' && sharedCalRes.value) state.sharedCalendar = sharedCalRes.value.items || [];
+        if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
+        if (monRes.status === 'fulfilled' && monRes.value) {
+          state.auditData = {
+            monitoring: monRes.value.monitoring,
+            audit_logs: monRes.value.recent_activity || [],
+            account_history: monRes.value.account_history || [],
+            publishing_history: monRes.value.publishing_history || []
+          };
+        }
+      } catch {}
+      if (Array.isArray(state.content)) {
+        state.content = state.content.map(c => {
+          const s = String(c.status || 'draft').toLowerCase();
+          return { ...c, status: s === 'in_review' ? 'draft' : s };
+        });
+      }
+      if (Array.isArray(state.jobs)) {
+        state.jobs = state.jobs.map(j => ({
+          ...j,
+          status: String(j.status || 'scheduled').toLowerCase(),
+          run_at: j.run_at || j.scheduled_at
+        }));
+      }
       if (failed.includes('accounts') || failed.includes('content')) {
         throw new Error('Core Social Studio endpoints unavailable: ' + failed.join(', '));
       }
@@ -905,7 +1188,7 @@ async function refreshAll(quiet = false) {
     if (!state.selectedCampaign || !state.campaigns.some(c => c.id === state.selectedCampaign)) {
       state.selectedCampaign = state.campaigns[0]?.id || '';
     }
-    state.alertCount = (state.ops.alerts || []).length + state.content.filter(c => c.status === 'draft').length;
+    state.alertCount = (state.ops.alerts || []).length + state.content.filter(c => c.status === 'draft').length + (state.notificationUnreadCount || 0);
     render();
   } catch (err) {
     if (!quiet) toast(err.message, 'error');
@@ -917,14 +1200,78 @@ async function refreshAll(quiet = false) {
 
 function applyDemoData() {
   const d = state.data;
+  const seed = freshDemo();
+  state.brands = d.brands || seed.brands;
   state.accounts = d.accounts;
   state.campaigns = d.campaigns;
   state.plans = d.plans;
   state.content = d.content;
   state.jobs = d.jobs;
   state.production = d.production;
+  state.strategies = d.strategies || [];
+  state.workspaces = d.workspaces || seed.workspaces;
+  if (!state.workspaceId || !state.workspaces.some(w => w.id === state.workspaceId)) {
+    state.workspaceId = state.workspaces[0]?.id || 'wks-demo-agency';
+  }
+  const activeWks = state.workspaces.find(w => w.id === state.workspaceId) || state.workspaces[0];
+  state.role = activeWks?.your_role || 'OWNER';
+  state.membersData = d.membersData || seed.membersData;
+  state.notifications = d.notifications || seed.notifications;
+  state.notificationUnreadCount = state.notifications.filter(n => !n.read).length;
+  state.notificationPrefs = d.notificationPrefs || seed.notificationPrefs;
+  state.reviewLinks = d.reviewLinks || seed.reviewLinks;
+  state.auditData = d.auditData || seed.auditData;
+  state.privacySettings = activeWks?.privacy_settings || { export_redact_secrets: true, audit_retention_days: 90, pii_masking: false };
+  state.plansData = {
+    stripe_configured: false,
+    plans: [
+      { tier: 'STARTER', display_name: 'Starter', monthly_price_usd: 0, limits: { brands: 2, social_accounts: 2, team_members: 3, scheduled_posts_monthly: 30, ai_generations_monthly: 50, media_storage_mb: 250, analytics_history_days: 30 }, features: { agency_features: false, client_review_links: false } },
+      { tier: 'PRO', display_name: 'Pro', monthly_price_usd: 49, limits: { brands: 5, social_accounts: 5, team_members: 10, scheduled_posts_monthly: 200, ai_generations_monthly: 500, media_storage_mb: 2048, analytics_history_days: 90 }, features: { agency_features: false, client_review_links: true } },
+      { tier: 'AGENCY', display_name: 'Agency', monthly_price_usd: 149, limits: { brands: 20, social_accounts: 25, team_members: 30, scheduled_posts_monthly: 2000, ai_generations_monthly: 3000, media_storage_mb: 10240, analytics_history_days: 365 }, features: { agency_features: true, client_review_links: true } },
+      { tier: 'ENTERPRISE', display_name: 'Enterprise', monthly_price_usd: 499, limits: { brands: 150, social_accounts: 250, team_members: 250, scheduled_posts_monthly: 25000, ai_generations_monthly: 25000, media_storage_mb: 102400, analytics_history_days: 730 }, features: { agency_features: true, client_review_links: true } }
+    ]
+  };
+  const tierInfo = state.plansData.plans.find(p => p.tier === (activeWks?.plan_tier || 'AGENCY')) || state.plansData.plans[2];
+  state.entitlements = {
+    workspace_id: activeWks?.id,
+    plan_tier: tierInfo.tier,
+    subscription_status: activeWks?.subscription_status || 'active',
+    stripe_configured: false,
+    limits: tierInfo.limits,
+    features: tierInfo.features,
+    usage: {
+      brands: state.brands.length,
+      social_accounts: state.accounts.length,
+      team_members: (state.membersData.members?.length || 0) + (state.membersData.invitations?.filter(i => i.status === 'pending')?.length || 0),
+      scheduled_posts_monthly: state.jobs.length,
+      ai_generations_monthly: state.strategies.length + 6,
+      media_storage_mb: 14.2
+    }
+  };
+  state.agencyReport = {
+    totals: {
+      workspaces: state.workspaces.length,
+      brands: state.brands.length,
+      connected_accounts: state.accounts.filter(a => a.ready).length,
+      scheduled_jobs: state.jobs.filter(j => j.status === 'scheduled').length,
+      published_posts: state.jobs.filter(j => j.status === 'published').length,
+      failed_jobs: state.jobs.filter(j => j.status === 'failed').length
+    },
+    workspaces: state.workspaces.map(w => ({
+      workspace_id: w.id,
+      workspace_name: w.name,
+      kind: w.kind,
+      plan_tier: w.plan_tier,
+      brands: w.kind === 'client' ? 1 : state.brands.length,
+      scheduled_jobs: state.jobs.filter(j => j.status === 'scheduled').length,
+      published_posts: state.jobs.filter(j => j.status === 'published').length,
+      failed_jobs: state.jobs.filter(j => j.status === 'failed').length
+    }))
+  };
+  state.sharedCalendar = state.jobs.slice(0, 10);
   state.ops = makeDemoOps();
   state.insights = demoInsights();
+  state.learning = computeDemoLearning(state.learningBrand === 'all' ? null : state.learningBrand);
   state.productionStatus = { renderer_configured: true, counts: state.ops.production };
   state.renderer = {
     engine: 'yuj-design',
@@ -957,12 +1304,387 @@ function previewUrl(item) {
 }
 
 function brandName(v) {
+  const found = (state.brands || []).find(b => b.id === v || b.slug === v);
+  if (found?.name) return found.name;
   return ({
     'yuj-foundation': 'YUJ Foundation',
     'yuj-world': 'YUJ World',
     'yuj-greenbuild': 'YUJ GreenBuild',
     'yuj-ahaar': 'YUJ Ahaar'
   })[v] || String(v || 'YUJ Brand').replaceAll('-', ' ');
+}
+
+// --------------------------------------------------------------------------
+// 6B. BRAND-ISOLATED MARKETING INTELLIGENCE HELPERS (DEMO & LIVE BRIDGE)
+// --------------------------------------------------------------------------
+const INTEL_CAPTION_STYLES = [
+  ['professional', 'Professional'],
+  ['conversational', 'Conversational'],
+  ['storytelling', 'Storytelling'],
+  ['educational', 'Educational'],
+  ['promotional', 'Promotional'],
+  ['emotional', 'Emotional'],
+  ['short_form', 'Short-form']
+];
+
+const INTEL_CATEGORIES = ['educational', 'promotional', 'engagement', 'brand_awareness', 'storytelling'];
+
+function getBrandRecord(brandRef) {
+  const list = state.brands || [];
+  if (brandRef) {
+    const exact = list.find(b => b.id === brandRef || b.slug === brandRef);
+    if (exact) return exact;
+  }
+  return list[0] || {
+    id: 'default',
+    slug: 'default',
+    name: 'Workspace Brand',
+    description: '',
+    profile: {
+      configured: false,
+      identity_summary: 'Workspace Brand',
+      target_audience: 'Instagram followers',
+      industry: 'Digital Media',
+      brand_voice: 'Clear, helpful, trustworthy',
+      tone_guidelines: 'Stay grounded and specific.',
+      content_pillars: ['Brand Stories', 'Audience Guides', 'Community Conversations'],
+      products_services: [],
+      competitors: [],
+      visual_identity: 'High-contrast clean typography',
+      brand_colors: ['#F28C45', '#171A20'],
+      logo_url: '',
+      content_restrictions: '',
+      preferred_language: 'en'
+    }
+  };
+}
+
+function getBrandProfileFields(brandRef) {
+  const rec = getBrandRecord(brandRef);
+  return { brand: rec, profile: rec.profile || {} };
+}
+
+function scrubRestrictedCopy(text, restrictionsRaw) {
+  let out = String(text || '');
+  const terms = String(restrictionsRaw || '').split(/[\n,;]+/).map(x => x.trim()).filter(x => x.length >= 3);
+  for (const term of terms) {
+    const rx = new RegExp(term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+    out = out.replace(rx, '[brand-safe phrasing]');
+  }
+  return out;
+}
+
+function computeDemoLearning(brandId = null) {
+  const contents = (state.content || []).filter(c => !brandId || c.brand === brandId || c.brand_id === brandId);
+  const insightsPosts = (state.insights?.posts || []).filter(p => !brandId || p.brand === brandId);
+  const byFormat = {};
+  const byCampaign = {};
+  for (const p of insightsPosts) {
+    const contentRec = state.content.find(c => c.id === p.content_id);
+    const fmt = contentRec?.content_type || 'image';
+    const fRec = byFormat[fmt] || (byFormat[fmt] = { format: fmt, posts: 0, observed_posts: 0, reachSum: 0, engSum: 0 });
+    fRec.posts++;
+    if (typeof p.reach === 'number') {
+      fRec.observed_posts++;
+      fRec.reachSum += p.reach;
+      fRec.engSum += (Number(p.likes) || 0) + (Number(p.comments) || 0) + (Number(p.saved) || 0) + (Number(p.shares) || 0);
+    }
+    if (p.campaign_id) {
+      const camp = state.campaigns.find(c => c.id === p.campaign_id);
+      const cRec = byCampaign[p.campaign_id] || (byCampaign[p.campaign_id] = { campaign_id: p.campaign_id, campaign_name: camp?.name || p.campaign_id, objective: camp?.objective || 'awareness', posts: 0, observed_posts: 0, reachSum: 0, total_interactions: 0 });
+      cRec.posts++;
+      if (typeof p.reach === 'number') {
+        cRec.observed_posts++;
+        cRec.reachSum += p.reach;
+        cRec.total_interactions += (Number(p.likes) || 0) + (Number(p.comments) || 0) + (Number(p.saved) || 0) + (Number(p.shares) || 0);
+      }
+    }
+  }
+  const formatRows = Object.values(byFormat).map(f => ({
+    format: f.format,
+    posts: f.posts,
+    observed_posts: f.observed_posts,
+    avg_reach: f.observed_posts ? Math.round(f.reachSum / f.observed_posts) : null,
+    observed_engagement_rate_pct: f.reachSum > 0 ? Number(((f.engSum / f.reachSum) * 100).toFixed(2)) : null
+  }));
+  const campaignRows = Object.values(byCampaign).map(c => ({
+    ...c,
+    avg_reach: c.observed_posts ? Math.round(c.reachSum / c.observed_posts) : null,
+    observed_engagement_rate_pct: c.reachSum > 0 ? Number(((c.total_interactions / c.reachSum) * 100).toFixed(2)) : null
+  }));
+  const { brand, profile } = getBrandProfileFields(brandId);
+  const pillars = profile.content_pillars || ['General Story'];
+  const themeRows = pillars.map((p, idx) => {
+    const baseReach = insightsPosts[idx]?.reach ?? (insightsPosts[0]?.reach ? Math.round(insightsPosts[0].reach * (1 - idx * 0.14)) : null);
+    return {
+      theme: p,
+      posts: Math.max(1, contents.length > idx ? 1 : 0),
+      observed_posts: baseReach ? 1 : 0,
+      avg_reach: baseReach,
+      observed_engagement_rate_pct: formatRows[0]?.observed_engagement_rate_pct || null
+    };
+  });
+  const fatigue = [];
+  if (contents.length >= 4 && contents.every(c => (c.content_type || 'image') === (contents[0].content_type || 'image'))) {
+    fatigue.push({
+      kind: 'format_concentration',
+      target: contents[0].content_type || 'image',
+      share_pct: 100,
+      note: `100% of recent drafts for ${brandId ? brand.name : 'the workspace'} use '${contents[0].content_type || 'image'}'. Rotate into Reels or Carousels to prevent visual fatigue.`
+    });
+  }
+  return {
+    brand_id: brandId,
+    brand_name: brandId ? brand.name : 'Workspace (Per-Brand Isolated)',
+    window_days: 90,
+    sample_size: insightsPosts.length,
+    observed_with_insights: insightsPosts.length,
+    top_themes: themeRows,
+    best_formats: formatRows,
+    engagement_patterns: {
+      top_windows: [{ window: 'Thu 11:00 UTC', posts: Math.min(2, insightsPosts.length), avg_reach: formatRows[0]?.avg_reach || null }],
+      save_to_like_signal: 'Descriptive sample from observed Meta posts'
+    },
+    content_fatigue: fatigue,
+    repetitive_topics: [],
+    campaign_performance: campaignRows,
+    recommendations: insightsPosts.length >= 2
+      ? [`Observed posts under '${themeRows[0]?.theme}' correlated with the highest reach in this sample — use this as a directional hypothesis, not proof.`]
+      : ['Accumulate more synced Instagram Insights to detect format and pillar differences cleanly.'],
+    causal_disclaimer: 'Observed metrics reflect descriptive historical correlations across available samples and do not establish causal proof.'
+  };
+}
+
+function buildDemoStrategy({ brand_id, campaign_id, horizon = 'monthly', objective = 'awareness', focus_topic = '', start_date = '' }) {
+  const { brand, profile } = getBrandProfileFields(brand_id);
+  const pillars = profile.content_pillars?.length ? profile.content_pillars : [`${brand.name} Core Story`];
+  const products = profile.products_services?.length ? profile.products_services : [brand.name];
+  const count = horizon === 'monthly' ? 12 : 5;
+  const start = start_date ? new Date(`${start_date}T09:00:00`) : addDays(new Date(), 1);
+  const formats = ['reel', 'carousel', 'image', 'story'];
+  const items = [];
+  for (let i = 0; i < count; i++) {
+    const cat = INTEL_CATEGORIES[i % INTEL_CATEGORIES.length];
+    const pillar = pillars[i % pillars.length];
+    const prod = products[i % products.length];
+    const fmt = formats[i % formats.length];
+    const topicRaw = focus_topic
+      ? `${focus_topic} — ${pillar} (${cat.replace('_', ' ')})`
+      : `${pillar}: ${cat === 'promotional' ? `How ${prod} solves real workflows` : cat === 'storytelling' ? `Inside ${brand.name}'s ${pillar} work` : `Practical guide for ${profile.target_audience?.slice(0, 42) || brand.name}`}`;
+    items.push({
+      slot_index: i + 1,
+      week_number: horizon === 'monthly' ? Math.floor(i / 3) + 1 : 1,
+      suggested_day: localISO(addDays(start, i * (horizon === 'monthly' ? 2 : 1))),
+      category: cat,
+      pillar,
+      title: `[${cat.replace('_', ' ').toUpperCase()}] ${pillar}`,
+      topic: scrubRestrictedCopy(topicRaw, profile.content_restrictions),
+      marketing_objective: `Advance ${objective} for ${brand.name} via ${cat.replace('_', ' ')} framing`,
+      target_segment: profile.target_audience || 'Brand audience',
+      recommended_format: fmt,
+      hook_angle: `Open with a concrete moment around ${pillar} in ${profile.brand_voice || 'authentic'} voice.`,
+      rationale: `Aligned strictly to ${brand.name} (${profile.preferred_language || 'en'}).`
+    });
+  }
+  return {
+    id: rid('strat'),
+    brand_id: brand.id,
+    brand_name: brand.name,
+    campaign_id: campaign_id || null,
+    horizon,
+    title: `${brand.name} · ${horizon.toUpperCase()} Strategy (${objective})`,
+    start_date: localISO(start),
+    objective,
+    pillars,
+    campaign_themes: pillars.map(p => `${p} · ${brand.name}`),
+    items,
+    learning_context: { top_themes: computeDemoLearning(brand.id).top_themes.slice(0, 2), causal_disclaimer: 'Descriptive correlation only, not causal proof.' },
+    generation_source: 'brand_intelligence_engine_demo',
+    human_approval_required: true,
+    created_at: new Date().toISOString()
+  };
+}
+
+function buildDemoCaptions({ brand_id, topic, content_type = 'image', styles = null, language = null, verified_facts = [] }) {
+  const { brand, profile } = getBrandProfileFields(brand_id);
+  const lang = language || profile.preferred_language || 'en';
+  const targetStyles = Array.isArray(styles) && styles.length ? styles : INTEL_CAPTION_STYLES.map(x => x[0]);
+  const prod = profile.products_services?.[0] || brand.name;
+  const aud = (profile.target_audience || 'our community').slice(0, 56);
+  const factLine = verified_facts?.[0] ? `Verified note: ${verified_facts[0]}` : (profile.identity_summary || brand.name).slice(0, 120);
+  const tagBase = '#' + (brand.name.replace(/[^a-zA-Z0-9]/g, '') || 'YujBrand');
+  const tags = [tagBase, ...(profile.content_pillars || []).slice(0, 2).map(p => '#' + p.replace(/[^a-zA-Z0-9]/g, '')), '#Instagram' + content_type.charAt(0).toUpperCase() + content_type.slice(1), '#BrandClarity'].filter(t => t.length > 2).slice(0, 6);
+
+  const mapText = {
+    professional: `${topic} — perspective from ${brand.name} (${profile.industry || 'Studio'}).\nBuilt for ${aud}. ${factLine}\nExplore via the link in bio or DM our team.`,
+    conversational: `Quick question for ${aud}: how are you approaching ${topic.toLowerCase()} this week?\nAt ${brand.name}, we stay anchored in ${profile.brand_voice || 'clear'} practice. Reply below.`,
+    storytelling: `Here is what stood out when ${brand.name} tested '${topic}' alongside ${aud}:\n${factLine}\nSave this note for your next project.`,
+    educational: `3 practical checkpoints on ${topic} (${brand.name} Field Notes):\n1. Start from real constraints of ${aud}.\n2. Anchor in evidence — ${factLine}\n3. Review consistently before scaling. Save for later.`,
+    promotional: `Looking for dependable help with ${topic}? ${prod} by ${brand.name} focuses on clarity over hype.\n${factLine}\nDM us to see if it fits your goals.`,
+    emotional: `Why ${topic} matters deeply to ${aud} — real progress happens in consistent daily moments, not overnight slogans.\n${factLine}`,
+    short_form: `${topic} for ${aud}. ${factLine} Save & share.`
+  };
+
+  const langPrefix = lang === 'en' ? '' : `[${lang.toUpperCase()}] `;
+  const variants = targetStyles.map(st => ({
+    style: st,
+    hook: `${st.toUpperCase()} hook: ${topic}`,
+    caption: scrubRestrictedCopy(`${langPrefix}${mapText[st] || mapText.educational}`, profile.content_restrictions),
+    cta: 'Save this post & share your perspective below.',
+    language: lang,
+    hashtags: tags
+  }));
+  return {
+    source: 'brand_intelligence_engine_demo',
+    brand_id: brand.id,
+    brand_name: brand.name,
+    language: lang,
+    variants,
+    captions: variants.map(v => v.caption),
+    hashtags: tags,
+    human_approval_required: true
+  };
+}
+
+function buildDemoBrief({ brand_id, campaign_id, format_type = 'reel', topic = '', caption_style = 'educational', language = null, verified_facts = [] }) {
+  const { brand, profile } = getBrandProfileFields(brand_id);
+  const lang = language || profile.preferred_language || 'en';
+  const cleanTopic = topic || `${brand.name} Spotlight`;
+  const capRes = buildDemoCaptions({ brand_id: brand.id, topic: cleanTopic, content_type: format_type, styles: [caption_style], language: lang, verified_facts });
+  const chosen = capRes.variants[0];
+  const palette = (profile.brand_colors || ['#F28C45', '#171A20']).join(', ');
+  const scenes = format_type === 'reel'
+    ? [
+        { step: '0-3s Hook', visual: 'Close-up focal motion in natural lighting', audio_or_copy: chosen.hook, on_screen_text: cleanTopic.slice(0, 42) },
+        { step: '3-12s Context', visual: `Real scenario for ${profile.target_audience?.slice(0, 36) || brand.name}`, audio_or_copy: verified_facts?.[0] || 'Core problem breakdown', on_screen_text: 'Why this matters' },
+        { step: '12-24s Demonstration', visual: `Palette frame (${palette})`, audio_or_copy: chosen.caption.slice(0, 90), on_screen_text: 'Practical takeaway' },
+        { step: '24-30s CTA', visual: `Logo lockup (${profile.logo_url || brand.name})`, audio_or_copy: chosen.cta, on_screen_text: 'Save & Share →' }
+      ]
+    : format_type === 'carousel'
+      ? [
+          { step: 'Slide 1 Cover', visual: `4:5 bold headline on ${palette}`, audio_or_copy: chosen.hook, on_screen_text: cleanTopic.slice(0, 42) },
+          { step: 'Slide 2 Context', visual: 'Audience friction diagram', audio_or_copy: 'Where people get stuck', on_screen_text: 'Key friction' },
+          { step: 'Slide 3 Evidence', visual: 'Clean 3-point visual comparison', audio_or_copy: verified_facts?.[0] || 'Practical evidence point', on_screen_text: 'What to check' },
+          { step: 'Slide 4 CTA', visual: `Closing card with ${brand.name} colors`, audio_or_copy: chosen.cta, on_screen_text: 'Save & Reply' }
+        ]
+      : format_type === 'story'
+        ? [
+            { step: 'Frame 1 Poll', visual: '9:16 vertical safe-zone opener', audio_or_copy: chosen.hook, on_screen_text: `Poll: ${cleanTopic.slice(0, 34)}?` },
+            { step: 'Frame 2 Takeaway', visual: `Accent card (${palette})`, audio_or_copy: verified_facts?.[0] || chosen.caption.slice(0, 75), on_screen_text: '1 Key Insight' },
+            { step: 'Frame 3 Sticker CTA', visual: 'Link/DM sticker cleanly above bottom fold', audio_or_copy: chosen.cta, on_screen_text: 'Reply / Tap Link' }
+          ]
+        : [
+            { step: 'Single Frame 4:5', visual: `${profile.visual_identity || 'Balanced portrait layout'} · ${palette}`, audio_or_copy: chosen.caption, on_screen_text: cleanTopic.slice(0, 44) }
+          ];
+  return {
+    id: rid('brief'),
+    brand_id: brand.id,
+    brand_name: brand.name,
+    campaign_id: campaign_id || null,
+    format_type,
+    topic: cleanTopic,
+    caption_style,
+    language: lang,
+    concept: `${format_type.toUpperCase()} execution for ${brand.name} tailored to ${profile.target_audience?.slice(0, 60) || 'target readers'}.`,
+    hook: chosen.hook,
+    visual_direction: `${profile.visual_identity || 'Clean editorial framing'} · Palette: ${palette}`,
+    scene_breakdown: scenes,
+    on_screen_text: scenes.map(s => s.on_screen_text),
+    caption: chosen.caption,
+    hashtags: capRes.hashtags,
+    cta: chosen.cta,
+    cover_design_guidance: `Protect safe crop zones (${format_type === 'reel' ? '1:1 grid crop in 9:16' : '4:5 portrait frame'}) and maintain >= 4.5:1 text contrast over ${palette}.`,
+    brand_consistency_notes: `Isolated to ${brand.name} voice (${profile.brand_voice || 'grounded'}) · Restrictions respected.`,
+    generation_source: 'brand_intelligence_engine_demo',
+    human_approval_required: true
+  };
+}
+
+function buildDemoQualityScore({ content, brand_id }) {
+  const { brand, profile } = getBrandProfileFields(brand_id || content?.brand);
+  const cap = String(content?.caption || '').trim();
+  const full = `${cap} ${(content?.hashtags || []).join(' ')} ${content?.creative_brief?.concept || ''}`;
+  const lower = full.toLowerCase();
+  const restrictions = String(profile.content_restrictions || '').split(/[\n,;]+/).map(x => x.trim()).filter(x => x.length >= 3 && lower.includes(x.toLowerCase()));
+  const suggestions = [];
+  const brandScore = restrictions.length ? 35 : 88;
+  if (restrictions.length) suggestions.push(`Remove restricted term(s): ${restrictions.join(', ')}`);
+  const clarityScore = cap.length >= 35 ? 86 : 48;
+  if (clarityScore < 70) suggestions.push('Provide a clearer, complete caption (>35 chars).');
+  const briefOk = Boolean(content?.creative_brief?.visual_direction || content?.media_id || content?.media_asset_id || content?.preview_url);
+  const visualScore = briefOk ? 85 : 52;
+  if (!briefOk) suggestions.push('Attach a visual asset or generate a Creative Brief before approval.');
+  const ctaScore = /save|reply|comment|dm|share|link|\?/i.test(full) ? 88 : 56;
+  if (ctaScore < 70) suggestions.push('Add a specific CTA (Save, Reply, DM, or discussion question).');
+  const dims = {
+    brand_consistency: { score: brandScore, label: 'Brand Consistency' },
+    audience_relevance: { score: cap ? 84 : 40, label: 'Audience Relevance' },
+    clarity: { score: clarityScore, label: 'Clarity' },
+    originality: { score: /game-changer|unlock your potential/i.test(lower) ? 50 : 88, label: 'Originality' },
+    visual_quality: { score: visualScore, label: 'Visual Quality' },
+    cta_quality: { score: ctaScore, label: 'CTA Quality' },
+    platform_compatibility: { score: cap.length <= 2200 ? 92 : 45, label: 'Platform Compatibility' },
+    factual_accuracy: { score: /100% guaranteed|scientifically proven/i.test(lower) ? 45 : 90, label: 'Factual Accuracy' }
+  };
+  const overall = Math.round(Object.values(dims).reduce((n, d) => n + d.score, 0) / 8);
+  const readiness = restrictions.length ? 'blocked' : (overall >= 78 ? 'strong' : 'needs_refinement');
+  return {
+    content_id: content?.id || null,
+    version_number: content?.current_version || 1,
+    brand_id: brand.id,
+    overall_score: overall,
+    readiness_level: readiness,
+    dimensions: dims,
+    suggestions,
+    restrictions_triggered: restrictions,
+    human_approval_required: true,
+    auto_approved: false
+  };
+}
+
+function renderQualityScorecardHtml(score) {
+  if (!score || !score.dimensions) return '';
+  const badgeCls = score.readiness_level === 'strong' ? 'good' : (score.readiness_level === 'blocked' ? 'danger' : 'warn');
+  const badgeIcon = score.readiness_level === 'strong' ? '✓' : (score.readiness_level === 'blocked' ? '⛔' : '⚠');
+  return `
+    <div class="panel panel-pad" style="margin-top:12px; background:var(--bg-surface-elevated);">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px;">
+        <div>
+          <div class="eyebrow">PRE-APPROVAL QUALITY SCORECARD</div>
+          <strong style="font-size:18px;">Overall Score: ${e(score.overall_score)} / 100</strong>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <span class="tag ${badgeCls}">${badgeIcon} ${e(String(score.readiness_level || '').replaceAll('_', ' ').toUpperCase())}</span>
+          <span class="tag">Human Review Required</span>
+        </div>
+      </div>
+      <div class="intel-score-grid">
+        ${Object.entries(score.dimensions).map(([k, d]) => {
+          const fill = d.score >= 80 ? '#18C99A' : (d.score >= 60 ? '#F4B942' : '#F15B66');
+          return `
+            <div class="intel-score-card">
+              <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:700;">
+                <span>${e(d.label || k)}</span>
+                <span>${e(d.score)}</span>
+              </div>
+              <div class="intel-score-bar"><div class="intel-score-fill" style="width:${Math.min(100, Math.max(4, Number(d.score) || 0))}%; background:${fill};"></div></div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      ${score.restrictions_triggered?.length ? `
+        <div class="notice error" style="margin-top:10px;">⛔ <b>Restricted Terms Detected:</b> ${e(score.restrictions_triggered.join(', '))}</div>
+      ` : ''}
+      ${score.suggestions?.length ? `
+        <div style="margin-top:10px;">
+          <div style="font-size:12px; font-weight:700; margin-bottom:4px;">Improvement Suggestions:</div>
+          <ul style="margin:0 0 0 18px; font-size:12.5px; color:var(--text-muted);">
+            ${score.suggestions.map(s => `<li>${e(s)}</li>`).join('')}
+          </ul>
+        </div>
+      ` : ''}
+    </div>
+  `;
 }
 
 function accountName(id) {
@@ -1068,6 +1790,7 @@ function render() {
     calendar: renderCalendar,
     analytics: renderAnalytics,
     operations: renderOperations,
+    saas: renderSaaS,
     settings: renderSettings
   };
   
@@ -1080,6 +1803,7 @@ function render() {
     calendar: 'Publishing Calendar',
     analytics: 'Performance',
     operations: 'Pipeline Health',
+    saas: 'Team, Billing & Agency',
     settings: 'Connections & Settings'
   };
 
@@ -1089,8 +1813,16 @@ function render() {
   const revCount = $('sidebarReviewCount');
   if (revCount) revCount.textContent = state.content.filter(c => c.status === 'draft').length;
 
+  const activeWks = (state.workspaces || []).find(w => w.id === state.workspaceId) || (state.workspaces || [])[0];
+  const wksNameEl = $('workspaceSwitchName');
+  const wksMetaEl = $('workspaceSwitchMeta');
+  const wksGlyphEl = $('workspaceSwitchGlyph');
+  if (wksNameEl && activeWks) wksNameEl.textContent = activeWks.name;
+  if (wksMetaEl && activeWks) wksMetaEl.textContent = `${activeWks.plan_tier || 'STARTER'} · ${activeWks.your_role || state.role || 'OWNER'}`;
+  if (wksGlyphEl && activeWks) wksGlyphEl.textContent = String(activeWks.name || 'Y').trim().charAt(0).toUpperCase();
+
   const sideMode = $('sidebarMode');
-  if (sideMode) sideMode.textContent = isDemo() ? 'Preview Workspace' : 'Connected Workspace';
+  if (sideMode) sideMode.textContent = isDemo() ? 'Preview Workspace' : `${activeWks?.name || 'Connected Workspace'}`;
 
   const banner = $('modeBanner');
   if (banner) {
@@ -1262,6 +1994,23 @@ function getAggregatedAnalytics() {
     if (m.saved?.total_observed != null) totalSaved += m.saved.total_observed;
     if (m.shares?.total_observed != null) totalShares += m.shares.total_observed;
   });
+
+  if (filteredGroups.length === 0) {
+    rawPosts.forEach(p => {
+      if (p.views != null) { totalViews += Number(p.views); hasObservedViews = true; }
+      if (p.reach != null) { totalReach += Number(p.reach); hasObservedReach = true; }
+      if (p.likes != null) totalLikes += Number(p.likes);
+      if (p.comments != null) totalComments += Number(p.comments);
+      if (p.saved != null) totalSaved += Number(p.saved);
+      if (p.shares != null) totalShares += Number(p.shares);
+    });
+    if (!hasObservedViews || !hasObservedReach) {
+      rawTimeSeries.forEach(t => {
+        if (!hasObservedViews && t.views != null) { totalViews += Number(t.views); hasObservedViews = true; }
+        if (!hasObservedReach && t.reach != null) { totalReach += Number(t.reach); hasObservedReach = true; }
+      });
+    }
+  }
 
   const totalEngagements = totalLikes + totalComments + totalSaved + totalShares;
   const engagementRate = (hasObservedViews && totalViews > 0)
@@ -1663,7 +2412,7 @@ function renderOverview() {
           <div class="cmd-kpi-title">Active Campaigns</div>
           <div class="cmd-kpi-num">${formatNumber(active)}</div>
           <div class="cmd-kpi-trend">
-            <span class="cmd-trend-good">▲ +0 vs last week</span>
+            <span class="cmd-trend-neutral">${formatNumber(state.campaigns.length)} total initiative(s)</span>
           </div>
         </div>
       </div>
@@ -1675,7 +2424,7 @@ function renderOverview() {
           <div class="cmd-kpi-title">Awaiting Approval</div>
           <div class="cmd-kpi-num">${formatNumber(drafts)}</div>
           <div class="cmd-kpi-trend">
-            <span class="cmd-trend-good">▲ +0 vs last week</span>
+            <span class="cmd-trend-neutral">${drafts > 0 ? 'Human review required' : 'Queue clear'}</span>
             ${sparklineUp('#27C7C1')}
           </div>
         </div>
@@ -1688,7 +2437,7 @@ function renderOverview() {
           <div class="cmd-kpi-title">In-Flight Creative Jobs</div>
           <div class="cmd-kpi-num">${formatNumber(inQueue)}</div>
           <div class="cmd-kpi-trend">
-            <span class="cmd-trend-neutral">— No change</span>
+            <span class="cmd-trend-neutral">${inQueue > 0 ? 'Processing' : 'Idle'}</span>
             ${sparklineFlat('#F2BD59')}
           </div>
         </div>
@@ -1701,7 +2450,7 @@ function renderOverview() {
           <div class="cmd-kpi-title">Scheduled Posts</div>
           <div class="cmd-kpi-num">${formatNumber(scheduled)}</div>
           <div class="cmd-kpi-trend">
-            <span class="cmd-trend-good">▲ +1 vs last week</span>
+            <span class="cmd-trend-neutral">${scheduled > 0 ? 'Queued in UTC scheduler' : 'None queued'}</span>
             ${sparklineUp('#A17CF5')}
           </div>
         </div>
@@ -2035,33 +2784,60 @@ function renderPlanner() {
   const selected = state.selectedCampaign;
   const campaign = state.campaigns.find(c => c.id === selected);
   const plans = state.plans.filter(p => !selected || p.campaign_id === selected);
-  const brands = campaign?.brands || [];
-  const selectedBrand = brands.includes(state.plannerBrand) ? state.plannerBrand : (brands[0] || '');
+  const allKnown = getKnownBrands();
+  const brands = campaign?.brands?.length ? campaign.brands : allKnown;
+  const selectedBrand = brands.includes(state.plannerBrand) ? state.plannerBrand : (brands[0] || allKnown[0] || '');
+  const { brand: activeBrandObj, profile: activeProfile } = getBrandProfileFields(selectedBrand);
   const availablePlatforms = [...new Set(state.accounts.filter(a => a.brand === selectedBrand).map(a => a.platform))];
   const platform = availablePlatforms.includes(state.plannerPlatform) ? state.plannerPlatform : (availablePlatforms[0] || 'instagram');
   const wk = startWeek(addDays(new Date(), 7));
+  const strat = state.activeStrategy && (!selectedBrand || state.activeStrategy.brand_id === activeBrandObj.id || state.activeStrategy.brand_id === selectedBrand)
+    ? state.activeStrategy
+    : (state.strategies || []).find(s => s.brand_id === activeBrandObj.id || s.brand_id === selectedBrand);
+  const learn = state.learning || computeDemoLearning(activeBrandObj.id);
 
   return pageHead(
-    'EDITORIAL ARCHITECTURE',
+    'EDITORIAL & AI STRATEGY ARCHITECTURE',
     'Plan the story before the pixels.',
-    'Build a weekly content calendar of editorial topic angles, then pass verified briefs into the Creative Lab.',
+    'Generate brand-isolated monthly & weekly AI marketing strategies, populate editorial slots, and pass briefs into Creative Lab.',
     `
+      <button class="btn btn-subtle" data-action="edit-brand-profile" data-id="${e(activeBrandObj.id)}">${icon('sliders')} Brand Profile</button>
       <button class="btn btn-subtle" data-action="navigate" data-target="campaigns">${icon('target')} Switch Campaign</button>
     `
   ) + `
+    <!-- Brand Profile Grounding Banner (Strict Single-Brand Context) -->
+    <section class="panel panel-pad" style="margin-bottom:20px;">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:14px; flex-wrap:wrap;">
+        <div>
+          <div class="eyebrow">ACTIVE BRAND INTELLIGENCE CONTEXT (ISOLATED)</div>
+          <h3 style="margin:2px 0 6px; font-size:17px;">${e(activeBrandObj.name)} · <span class="muted">${e(activeProfile.industry || 'Industry unset')}</span></h3>
+          <p class="muted" style="font-size:13.5px; margin:0;">
+            <b>Audience:</b> ${e(activeProfile.target_audience || 'Configure target audience')} ·
+            <b>Voice:</b> ${e(activeProfile.brand_voice || 'Configure voice')} ·
+            <b>Language:</b> ${e((activeProfile.preferred_language || 'en').toUpperCase())}
+          </p>
+          <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+            ${(activeProfile.content_pillars || []).map(p => `<span class="tag">${e(p)}</span>`).join('') || '<span class="tag warn">Add content pillars in Brand Profile</span>'}
+            ${activeProfile.content_restrictions ? `<span class="tag warn">Restrictions active</span>` : ''}
+          </div>
+        </div>
+        <button type="button" class="btn btn-sm btn-subtle" data-action="edit-brand-profile" data-id="${e(activeBrandObj.id)}">Configure ${e(activeBrandObj.name)}</button>
+      </div>
+    </section>
+
     <div class="section-grid" style="display:grid; grid-template-columns:minmax(0,1.4fr) minmax(320px,1fr); gap:24px;">
       <!-- Weekly Composer -->
       <section class="panel panel-pad">
         <div class="panel-head">
           <div>
             <h2>New Weekly Content Brief</h2>
-            <p>Saved topics become proposed slots ready for creative rendering</p>
+            <p>Saved topics become proposed slots ready for creative generation</p>
           </div>
           ${tag(campaign?.status || 'Select Campaign')}
         </div>
 
         <form id="weeklyPlanForm" class="form-stack">
-          <label class="form-label">
+          <label class="form-label" for="planCampaignSelect">
             Target Campaign
             <select name="campaign_id" id="planCampaignSelect" required>
               ${state.campaigns.map(c => `
@@ -2071,7 +2847,7 @@ function renderPlanner() {
           </label>
 
           <div class="form-row">
-            <label class="form-label">
+            <label class="form-label" for="planBrandSelect">
               Brand
               <select name="brand" id="planBrandSelect" required>
                 ${brands.map(b => `
@@ -2079,25 +2855,25 @@ function renderPlanner() {
                 `).join('')}
               </select>
             </label>
-            <label class="form-label">
+            <label class="form-label" for="planPlatformSelect">
               Platform Channel
               <select name="platform" id="planPlatformSelect">
-                ${availablePlatforms.map(p => `
+                ${(availablePlatforms.length ? availablePlatforms : ['instagram']).map(p => `
                   <option value="${e(p)}" ${p === platform ? 'selected' : ''}>${e(p)}</option>
                 `).join('')}
               </select>
             </label>
           </div>
 
-          <label class="form-label">
+          <label class="form-label" for="planStartDate">
             Week Beginning (Asia/Kolkata)
             <input type="date" id="planStartDate" name="week_start" min="${localISO(new Date())}" value="${e(state.plannerWeek || localISO(wk))}" required />
           </label>
 
-          <label class="form-label">
+          <label class="form-label" for="planTopics">
             Editorial Topic Slots · 1 to 7 lines
             <textarea name="topics" id="planTopics" rows="5" required maxlength="1400" placeholder="Example:\nWhy attention matters in daily learning\nWhat life education means for family discussions\nPractical questions parents can ask">${e(state.plannerTopics || '')}</textarea>
-            <small>Supply 1–7 topic lines. Prompts are editorial suggestions, not verified facts.</small>
+            <small>Supply 1–7 topic lines. AI suggestions are editable drafts, never auto-approved.</small>
           </label>
 
           <div style="display:flex; justify-content:space-between; gap:10px; flex-wrap:wrap; margin-top:8px;">
@@ -2111,36 +2887,92 @@ function renderPlanner() {
         </form>
       </section>
 
-      <!-- Workflow Guidelines & Safety Standards -->
+      <!-- AI Content Strategy Generator -->
       <aside class="panel panel-pad">
         <div class="panel-head">
           <div>
-            <h2>Editorial Workflow Principles</h2>
-            <p>Consistency, brand safety, and human control</p>
+            <h2>AI Content Strategy Engine</h2>
+            <p>Monthly &amp; weekly pillars mapped to marketing objectives</p>
           </div>
+          <span class="tag">${icon('sparkles')} Strategy OS</span>
         </div>
-        <div class="step-list">
-          ${[
-            ['01', 'Define Business Objective', 'Ground every post in brand awareness, trust, or community learning.'],
-            ['02', 'Propose Editorial Slots', 'Topics are planned in advance, never auto-posted to social feeds.'],
-            ['03', 'Generate Creative in Lab', 'Feed verified factual claims into the Engine15 layout engine.'],
-            ['04', 'Human Review Gate', 'Reviewers audit visual composition, caption copy, and tone.'],
-            ['05', 'Schedule and Publish', 'Only human-approved posts are scheduled for execution.']
-          ].map(x => `
-            <div class="step-row">
-              <span class="step-index">${x[0]}</span>
-              <div>
-                <strong>${x[1]}</strong>
-                <small>${x[2]}</small>
-              </div>
+
+        <form id="strategyGeneratorForm" class="form-stack">
+          <input type="hidden" name="brand_id" value="${e(activeBrandObj.id)}" />
+          <input type="hidden" name="campaign_id" value="${e(campaign?.id || '')}" />
+
+          <div class="form-row">
+            <label class="form-label" for="stratHorizonSelect">
+              Planning Horizon
+              <select id="stratHorizonSelect" name="horizon">
+                <option value="monthly">Monthly Strategy (12 items / 4 wks)</option>
+                <option value="weekly">Weekly Calendar (5 items)</option>
+              </select>
+            </label>
+            <label class="form-label" for="stratObjSelect">
+              Marketing Objective
+              <select id="stratObjSelect" name="objective">
+                ${['awareness', 'trust', 'engagement', 'lead', 'sales', 'enrollment'].map(o => `<option value="${o}" ${campaign?.objective === o ? 'selected' : ''}>${o.charAt(0).toUpperCase() + o.slice(1)}</option>`).join('')}
+              </select>
+            </label>
+          </div>
+
+          <label class="form-label" for="stratFocusInput">
+            Focus Theme / Product (Optional)
+            <input type="text" id="stratFocusInput" name="focus_topic" maxlength="250" placeholder="e.g. Weekend Parent Inquiry or Crack-Prevention" />
+          </label>
+
+          <div class="notice info" style="font-size:12.5px;">
+            ${icon('chart')}
+            <div>
+              <b>Learning Input:</b> Top theme <i>${e(learn.top_themes?.[0]?.theme || 'Accumulating')}</i>
+              ${learn.repetitive_topics?.length ? ` · Avoiding ${learn.repetitive_topics.length} repetitive angle(s)` : ''}.
+              <div class="muted" style="margin-top:2px;">Correlational history only — not causal proof.</div>
             </div>
-          `).join('')}
-        </div>
-        <div class="notice info" style="margin-top:22px;">
-          ${icon('shield')} All render requests require human-verified facts. Diffusion and automatic multi-variant generation are not enabled in the current Engine15 adapter.
-        </div>
+          </div>
+
+          <button type="submit" class="btn btn-primary btn-full">
+            ${icon('sparkles')} Generate ${e(activeBrandObj.name)} Strategy
+          </button>
+        </form>
       </aside>
     </div>
+
+    ${strat ? `
+      <section class="panel panel-pad" style="margin-top:24px;">
+        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+          <div>
+            <div class="eyebrow">${e(strat.horizon.toUpperCase())} STRATEGY · ${e(strat.brand_name || activeBrandObj.name)}</div>
+            <h2 style="margin:2px 0 4px;">${e(strat.title)}</h2>
+            <p class="muted" style="margin:0; font-size:13px;">Themes: ${(strat.campaign_themes || []).map(t => e(t)).join(' · ')}</p>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <span class="tag">${e(strat.generation_source || 'engine')}</span>
+            <button type="button" class="btn btn-sm btn-soft" data-action="load-strategy-to-plan">Load First 7 into Editorial Plan</button>
+          </div>
+        </div>
+
+        <div class="media-card-grid">
+          ${(strat.items || []).map((item, idx) => `
+            <article class="media-card" style="padding:14px; display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+                <span class="tag good">${e(String(item.category || '').replaceAll('_', ' '))}</span>
+                <span class="tag">${e(String(item.recommended_format || 'image').toUpperCase())}</span>
+                <span class="muted" style="font-size:11.5px;">Wk ${e(item.week_number || 1)} · ${e(item.suggested_day)}</span>
+              </div>
+              <b style="font-size:14.5px; color:var(--text-primary);">${e(item.topic)}</b>
+              <div style="font-size:12.5px; color:var(--text-muted);">
+                <b>Pillar:</b> ${e(item.pillar)}<br/>
+                <b>Objective:</b> ${e(item.marketing_objective)}
+              </div>
+              <button type="button" class="btn btn-sm btn-subtle" style="margin-top:auto;" data-action="brief-from-strategy" data-index="${idx}">
+                ${icon('sparkles')} Open Creative Brief →
+              </button>
+            </article>
+          `).join('')}
+        </div>
+      </section>
+    ` : ''}
 
     <!-- Saved Slots List -->
     <div class="section-heading" style="margin-top:32px; display:flex; justify-content:space-between; align-items:center;">
@@ -2170,7 +3002,7 @@ function renderPlanner() {
             <div class="slot-actions">
               ${!production && slot.state === 'proposed' ? (
                 !isDemo() && Array.isArray(state.renderer?.brands) && !state.renderer.brands.includes(slot.brand)
-                  ? '<span class="tag warn">Brand assets needed</span>'
+                  ? `<button class="btn btn-sm btn-soft" data-action="brief-from-slot" data-id="${e(slot.id)}">${icon('sparkles')} AI Brief →</button>`
                   : `<button class="btn btn-sm btn-soft" data-action="request-render" data-id="${e(slot.id)}">${icon('sparkles')} Generate Creative</button>`
               ) : production?.content_id ? `
                 <button class="btn btn-sm btn-subtle" data-action="open-review" data-id="${e(production.content_id)}">Review Draft →</button>
@@ -2180,7 +3012,7 @@ function renderPlanner() {
             </div>
           </article>
         `;
-      })).join('') : empty('No saved editorial slots yet', 'Compose a weekly brief above to establish editorial topics for production.')}
+      })).join('') : empty('No saved editorial slots yet', 'Compose a weekly brief or load an AI strategy above to establish editorial topics for production.')}
     </div>
   `;
 }
@@ -2256,48 +3088,160 @@ function renderCreative() {
       </div>
     </div>
 
-    <!-- Architectural Disclosure Notice -->
-    <div class="notice" style="margin:22px 0;">
-      ${icon('info')}
+    <!-- AI Creative Intelligence & Multi-Style Caption Studio -->
+    <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
       <div>
-        <strong>Capability Boundary Disclosure:</strong> The currently documented adapter operates in deterministic composition mode (<code>diffusion_enabled: false</code>). Automated variant generation and AI prompt experiments are illustrated below as UI design concepts for future pipeline phases.
+        <h2>AI Creative Intelligence &amp; Caption Lab</h2>
+        <p>Generate format-specific briefs (Reels, Single Image, Carousel, Stories) &amp; 7 caption approaches in the selected brand voice</p>
       </div>
+      <span class="tag good">${icon('shield')} Enters Review Queue as Draft</span>
     </div>
 
-    <!-- Variant Strategy Concept Cards -->
-    <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center;">
-      <div>
-        <h2>Variant Strategy Preview</h2>
-        <p>Architectural concepts for future multi-variant creative pipelines</p>
-      </div>
-      <span class="tag warn">DESIGN CONCEPT ONLY</span>
-    </div>
-
-    <div class="media-card-grid">
-      ${[
-        ['green', 'A', 'Hero Statement', 'Bold headline with primary focal composition', 'Maximum impact for community awareness'],
-        ['earth', 'B', 'Problem → Solution', 'Contrast-led narrative with practical use cases', 'Best for technical product storytelling'],
-        ['blue', 'C', 'Educational Explainer', 'Structured proof points and conversational inquiry', 'Optimized for trust and family engagement']
-      ].map((x, i) => `
-        <div class="media-card">
-          <div class="media-image">
-            <div class="faux-preview ${x[0]}">
-              <span class="faux-brand">YUJ STUDIO · CONCEPT ${x[1]}</span>
-              <strong class="faux-title">${e(x[3])}</strong>
-              <span class="faux-bottom">${e(x[2].toUpperCase())}</span>
-            </div>
-          </div>
-          <div class="media-card-body">
-            <h3>Direction ${x[1]} — ${e(x[2])}</h3>
-            <p>${e(x[4])}. Designed for future variant-testing pipelines.</p>
-            <div class="media-card-actions">
-              <span class="tag">UI CONCEPT</span>
-              <span class="muted">No external jobs created</span>
-            </div>
-          </div>
+    <section class="panel panel-pad" style="margin-top:12px;">
+      <form id="creativeBriefForm" class="form-stack">
+        <div class="intel-grid-2">
+          <label class="form-label" for="cbBrandSelect">
+            Brand Profile (Strictly Isolated)
+            <select id="cbBrandSelect" name="brand_id" required>
+              ${getKnownBrands().map(b => {
+                const { brand } = getBrandProfileFields(b);
+                return `<option value="${e(brand.id)}" ${state.intelBrand === brand.id || state.intelBrand === b ? 'selected' : ''}>${e(brand.name)}</option>`;
+              }).join('')}
+            </select>
+          </label>
+          <label class="form-label" for="cbCampaignSelect">
+            Campaign Link (Optional)
+            <select id="cbCampaignSelect" name="campaign_id">
+              <option value="">Standalone Creative</option>
+              ${state.campaigns.map(c => `<option value="${e(c.id)}" ${state.selectedCampaign === c.id ? 'selected' : ''}>${e(c.name)}</option>`).join('')}
+            </select>
+          </label>
         </div>
-      `).join('')}
-    </div>
+
+        <div class="intel-grid-2">
+          <label class="form-label" for="cbFormatSelect">
+            Instagram Format
+            <select id="cbFormatSelect" name="format_type">
+              <option value="reel" ${(state.briefFormat || 'reel') === 'reel' ? 'selected' : ''}>Instagram Reel (9:16 Video)</option>
+              <option value="image" ${state.briefFormat === 'image' ? 'selected' : ''}>Single Image Post (4:5 Portrait)</option>
+              <option value="carousel" ${state.briefFormat === 'carousel' ? 'selected' : ''}>Carousel (Swipeable Slides)</option>
+              <option value="story" ${state.briefFormat === 'story' ? 'selected' : ''}>Instagram Story (Interactive)</option>
+            </select>
+          </label>
+          <label class="form-label" for="cbLanguageSelect">
+            Output Language
+            <select id="cbLanguageSelect" name="language">
+              <option value="">Use Brand Preferred Language</option>
+              <option value="en" ${state.briefLanguage === 'en' ? 'selected' : ''}>English (en)</option>
+              <option value="hi" ${state.briefLanguage === 'hi' ? 'selected' : ''}>Hindi (hi)</option>
+              <option value="hinglish" ${state.briefLanguage === 'hinglish' ? 'selected' : ''}>Hinglish</option>
+              <option value="es" ${state.briefLanguage === 'es' ? 'selected' : ''}>Spanish (es)</option>
+              <option value="fr" ${state.briefLanguage === 'fr' ? 'selected' : ''}>French (fr)</option>
+              <option value="de" ${state.briefLanguage === 'de' ? 'selected' : ''}>German (de)</option>
+            </select>
+          </label>
+        </div>
+
+        <label class="form-label" for="cbTopicInput">
+          Creative Topic / Brief Anchor
+          <input type="text" id="cbTopicInput" name="topic" required minlength="2" maxlength="280" value="${e(state.activeBrief?.topic || '')}" placeholder="e.g. 3 warning signs before waterproofing an exterior wall" />
+        </label>
+
+        <div>
+          <span class="intel-hint">Select Caption Approach (generates tailored brief + all 7 caption styles):</span>
+          <div class="intel-tablist" role="tablist" aria-label="Caption approach styles">
+            ${INTEL_CAPTION_STYLES.map(([key, label]) => `
+              <button type="button" role="tab" class="intel-tab" aria-selected="${(state.selectedCaptionStyle || 'educational') === key ? 'true' : 'false'}" data-action="switch-caption-style" data-style="${key}">
+                ${e(label)}
+              </button>
+            `).join('')}
+          </div>
+          <input type="hidden" name="caption_style" value="${e(state.selectedCaptionStyle || 'educational')}" />
+        </div>
+
+        <label class="form-label" for="cbFactsInput">
+          Verified Facts to Ground Copy (Optional, one per line)
+          <textarea id="cbFactsInput" name="verified_facts" rows="2" placeholder="Optional verified numbers, schedules, or specifications..."></textarea>
+        </label>
+
+        <div style="display:flex; gap:10px; flex-wrap:wrap;">
+          <button type="submit" class="btn btn-primary">${icon('sparkles')} Generate Creative Brief &amp; Captions</button>
+        </div>
+      </form>
+
+      ${state.activeBrief ? `
+        <div style="margin-top:20px; padding-top:18px; border-top:1px solid var(--border-subtle);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+            <div>
+              <div class="eyebrow">${e(state.activeBrief.brand_name)} · ${e(String(state.activeBrief.format_type || '').toUpperCase())} BRIEF</div>
+              <h3 style="margin:2px 0;">${e(state.activeBrief.topic)}</h3>
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <span class="tag">${e(state.activeBrief.language?.toUpperCase() || 'EN')}</span>
+              <span class="tag">${e(state.activeBrief.caption_style)}</span>
+              <button type="button" class="btn btn-sm btn-primary" data-action="save-brief-draft">${icon('check')} Save as Versioned Draft (Review Queue)</button>
+            </div>
+          </div>
+
+          <div class="intel-grid-2">
+            <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+              <div class="eyebrow">CONCEPT, HOOK &amp; VISUAL DIRECTION</div>
+              <p style="margin:6px 0;"><b>Concept:</b> ${e(state.activeBrief.concept)}</p>
+              <p style="margin:6px 0;"><b>Hook:</b> ${e(state.activeBrief.hook)}</p>
+              <p style="margin:6px 0;"><b>Visual Direction:</b> ${e(state.activeBrief.visual_direction)}</p>
+              <p style="margin:6px 0;"><b>Cover Guidance:</b> ${e(state.activeBrief.cover_design_guidance)}</p>
+              <p style="margin:6px 0;"><b>CTA:</b> ${e(state.activeBrief.cta)}</p>
+              <div style="margin-top:8px;">
+                <span class="muted" style="font-size:12px;">On-Screen Overlays:</span>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                  ${(state.activeBrief.on_screen_text || []).map(t => `<span class="tag">${e(t)}</span>`).join('')}
+                </div>
+              </div>
+            </div>
+
+            <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+              <div class="eyebrow">SCENE / SLIDE BREAKDOWN</div>
+              <div style="display:grid; gap:8px; margin-top:8px;">
+                ${(state.activeBrief.scene_breakdown || []).map(sc => `
+                  <div class="intel-scene-row">
+                    <b>${e(sc.step)}</b>
+                    <div class="muted" style="font-size:12.5px;"><b>Visual:</b> ${e(sc.visual)}</div>
+                    <div class="muted" style="font-size:12.5px;"><b>Copy/Audio:</b> ${e(sc.audio_or_copy)}</div>
+                    <div style="font-size:12px; color:var(--primary-accent);">On-screen: "${e(sc.on_screen_text)}"</div>
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+
+          <div class="panel panel-pad" style="margin-top:14px; background:var(--bg-surface-elevated);">
+            <div class="eyebrow">ACTIVE CAPTION &amp; FOCUSED HASHTAGS</div>
+            <pre style="white-space:pre-wrap; font-family:inherit; margin:8px 0; line-height:1.5;">${e(state.activeBrief.caption)}</pre>
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              ${(state.activeBrief.hashtags || []).map(h => `<span class="tag">${e(h)}</span>`).join('')}
+            </div>
+          </div>
+
+          ${state.activeCaptions?.variants?.length ? `
+            <div style="margin-top:14px;">
+              <div class="eyebrow" style="margin-bottom:8px;">ALL GENERATED CAPTION APPROACHES (CLICK TO APPLY TO BRIEF)</div>
+              <div class="media-card-grid">
+                ${state.activeCaptions.variants.map((v, i) => `
+                  <article class="media-card" style="padding:12px; display:flex; flex-direction:column; gap:6px;">
+                    <div style="display:flex; justify-content:space-between; align-items:center;">
+                      <span class="tag good">${e(v.style)}</span>
+                      <span class="muted" style="font-size:11px;">${e(v.language)}</span>
+                    </div>
+                    <p style="font-size:13px; margin:4px 0; white-space:pre-wrap; flex:1;">${e(v.caption)}</p>
+                    <button type="button" class="btn btn-sm btn-subtle" data-action="use-brief-variant" data-index="${i}">Use This Caption</button>
+                  </article>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      ` : ''}
+    </section>
 
     <!-- Real Renderer Activity Table -->
     <div class="section-heading" style="margin-top:32px; display:flex; justify-content:space-between; align-items:center;">
@@ -2376,6 +3320,7 @@ function renderReviews() {
     'Review with intention.',
     'No content may reach Meta channels without explicit human verification of facts, visuals, and copy.',
     `
+      <button class="btn btn-subtle" data-action="navigate" data-target="saas">${icon('link')} Client Review Portal</button>
       <button class="btn btn-subtle" data-action="upload-draft">${icon('upload')} Upload Draft Asset</button>
       <button class="btn btn-primary" data-action="navigate" data-target="planner">${icon('sparkles')} Request New Creative</button>
     `
@@ -2422,11 +3367,15 @@ function renderReviews() {
               </div>
               <div class="review-body">
                 <h3>${e(trunc(c.caption, 110))}</h3>
-                <p>${e(brandName(c.brand))} · ${e(c.content_type || 'image')} · ${e(campaignName(c.campaign_id))}</p>
+                <p>${e(brandName(c.brand))} · ${e(c.content_type || 'image')} · ${e(campaignName(c.campaign_id))} · <span class="tag">v${e(c.current_version || 1)}</span> ${c.creative_brief ? '<span class="tag good">Brief Attached</span>' : ''}</p>
                 <small>Created ${dateLabel(c.created_at)} · ${c.status === 'draft' ? 'Pending human approval' : 'Verified & Approved'}</small>
               </div>
               <div class="review-actions">
+                ${state.contentScores?.[c.id] ? `<span class="tag ${state.contentScores[c.id].readiness_level === 'strong' ? 'good' : 'warn'}">Quality ${e(state.contentScores[c.id].overall_score)}/100</span>` : ''}
                 ${tag(c.status)}
+                <button class="btn btn-sm btn-subtle" data-action="score-content" data-id="${e(c.id)}">
+                  ${icon('shield')} Audit Quality
+                </button>
                 <button class="btn btn-sm btn-subtle" data-action="open-review" data-id="${e(c.id)}">
                   ${icon('eye')} View & Edit
                 </button>
@@ -2789,7 +3738,7 @@ function renderAnalytics() {
     : 'PORTFOLIO PERFORMANCE INTELLIGENCE';
   const campaignSubtitle = selectedCampaignObj
     ? `Objective: ${selectedCampaignObj.objective.toUpperCase()} • Created by: ${selectedCampaignObj.created_by} • Verified Meta Telemetry`
-    : `Aggregated Performance • Window: Last ${analytics.days} Days • Connected Meta Graph API / SQLite WAL`;
+    : `Aggregated Performance • Window: Last ${analytics.days} Days • Instagram Graph API / PostgreSQL Telemetry`;
 
   const perfGauge = (pct, color, label) => {
     const validPct = (typeof pct === 'number' && Number.isFinite(pct) && pct >= 0) ? Math.min(100, Math.round(pct)) : null;
@@ -3192,6 +4141,66 @@ function renderAnalytics() {
           <span>● STATUS: CONNECTED</span>
         </div>
       </div>
+
+      <!-- Marketing Learning & Fatigue Intelligence (Descriptive / Non-Causal) -->
+      ${(() => {
+        const learn = state.learning || computeDemoLearning(state.learningBrand === 'all' ? null : state.learningBrand);
+        return `
+          <section class="panel panel-pad" style="margin-top:18px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap; margin-bottom:14px;">
+              <div>
+                <div class="eyebrow">LEARNING SYSTEM · CORRELATIONAL ANALYTICS</div>
+                <h3 style="margin:2px 0 4px;">Content Themes, Formats &amp; Fatigue Signals</h3>
+                <p class="muted" style="margin:0; font-size:13px;">
+                  ${e(learn.causal_disclaimer || 'Observed metrics reflect descriptive correlations and do not establish causal proof.')}
+                </p>
+              </div>
+              <select class="select" id="learningBrandSelect" aria-label="Filter learning intelligence by brand">
+                <option value="all" ${state.learningBrand === 'all' ? 'selected' : ''}>Workspace Summary (Per-Brand Isolated)</option>
+                ${getKnownBrands().map(b => {
+                  const rec = getBrandRecord(b);
+                  return `<option value="${e(rec.id)}" ${state.learningBrand === rec.id || state.learningBrand === b ? 'selected' : ''}>${e(rec.name)}</option>`;
+                }).join('')}
+              </select>
+            </div>
+
+            <div class="intel-grid-2">
+              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+                <div class="eyebrow">HIGH-PERFORMING THEMES &amp; FORMATS</div>
+                <div style="margin-top:8px; display:grid; gap:6px; font-size:13px;">
+                  ${(learn.top_themes || []).slice(0, 4).map(t => `
+                    <div style="display:flex; justify-content:space-between; gap:8px;">
+                      <b>${e(t.theme)}</b>
+                      <span class="muted">Avg Reach: ${t.avg_reach != null ? formatNumber(t.avg_reach) : '—'} · Posts: ${e(t.posts)}</span>
+                    </div>
+                  `).join('') || '<span class="muted">No theme telemetry observed yet.</span>'}
+                </div>
+                <div style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border-subtle); display:grid; gap:6px; font-size:13px;">
+                  ${(learn.best_formats || []).map(f => `
+                    <div style="display:flex; justify-content:space-between;">
+                      <span>Format: <b>${e(String(f.format).toUpperCase())}</b></span>
+                      <span class="muted">Avg Reach: ${f.avg_reach != null ? formatNumber(f.avg_reach) : '—'} (${e(f.posts)} post(s))</span>
+                    </div>
+                  `).join('') || '<span class="muted">Publish across Reels, Carousels, Stories &amp; Images to compare formats.</span>'}
+                </div>
+              </div>
+
+              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+                <div class="eyebrow">CONTENT FATIGUE, REPETITION &amp; CAMPAIGNS</div>
+                <div style="margin-top:8px; display:grid; gap:8px; font-size:13px;">
+                  ${(learn.content_fatigue || []).map(f => `
+                    <div class="notice warn">⚠ ${e(f.note)}</div>
+                  `).join('') || '<div class="notice info">✓ No format over-concentration fatigue detected.</div>'}
+                  ${(learn.repetitive_topics || []).length ? `
+                    <div class="notice warn">⚠ ${e(learn.repetitive_topics.length)} repetitive topic pair(s) flagged for future variation.</div>
+                  ` : ''}
+                  ${(learn.recommendations || []).map(r => `<p class="muted" style="margin:0; font-size:12.5px;">• ${e(r)}</p>`).join('')}
+                </div>
+              </div>
+            </div>
+          </section>
+        `;
+      })()}
     </div>
   `;
 }
@@ -3298,7 +4307,366 @@ function renderOperations() {
         </div>
       </section>
     </div>
+
+    ${(() => {
+      const ad = state.auditData || {};
+      const mon = ad.monitoring || {};
+      const logs = ad.audit_logs || [];
+      const accHist = ad.account_history || [];
+      const pubHist = ad.publishing_history || [];
+      return `
+        <section class="panel panel-pad" style="margin-top:24px;">
+          <div class="panel-head">
+            <div>
+              <h2>Workspace Audit Logs, History &amp; Administrative Monitoring</h2>
+              <p>Immutable tenant-scoped event ledger, OAuth account connection history, and publishing telemetry</p>
+            </div>
+            <button type="button" class="btn btn-sm btn-subtle" data-action="export-workspace-data">${icon('upload')} Export Redacted Audit &amp; Data</button>
+          </div>
+          <div class="stats-grid" style="margin-bottom:18px;">
+            <div class="stat-card"><div class="stat-label">Accounts Tracked</div><div class="stat-number">${formatNumber(mon.accounts_total ?? state.accounts.length)}</div></div>
+            <div class="stat-card"><div class="stat-label">Needing Reauth</div><div class="stat-number">${formatNumber(mon.accounts_needing_reauth ?? 0)}</div></div>
+            <div class="stat-card"><div class="stat-label">Failed / Uncertain Jobs</div><div class="stat-number">${formatNumber(mon.failed_or_uncertain_jobs ?? 0)}</div></div>
+            <div class="stat-card"><div class="stat-label">Audit Events Logged</div><div class="stat-number">${formatNumber(logs.length)}</div></div>
+          </div>
+          <div class="section-grid" style="display:grid; grid-template-columns:1.2fr 1fr; gap:20px;">
+            <div class="table-wrap">
+              <table class="saas-audit-table">
+                <thead><tr><th>Action</th><th>Actor</th><th>Resource</th><th>Time</th></tr></thead>
+                <tbody>
+                  ${logs.slice(0, 12).map(row => `
+                    <tr>
+                      <td><b>${e(row.action)}</b></td>
+                      <td>${e(row.user_email || row.actor_type || 'system')}</td>
+                      <td class="muted">${e(row.resource_type)} ${e(row.resource_id || '')}</td>
+                      <td class="muted">${e(dateLabel(row.created_at))}</td>
+                    </tr>
+                  `).join('') || '<tr><td colspan="4" class="muted">No audit events recorded yet or insufficient role (ADMIN/OWNER required).</td></tr>'}
+                </tbody>
+              </table>
+            </div>
+            <div class="card-list">
+              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+                <h3 style="margin:0 0 10px; font-size:14px;">Account Connection History (${accHist.length})</h3>
+                ${accHist.slice(0, 5).map(h => `
+                  <div class="setting-row"><span>${e(h.action)}</span><small class="muted">${e(dateLabel(h.created_at))}</small></div>
+                `).join('') || '<div class="muted">No OAuth connection history events yet.</div>'}
+              </div>
+              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+                <h3 style="margin:0 0 10px; font-size:14px;">Publishing History (${pubHist.length})</h3>
+                ${pubHist.slice(0, 5).map(p => `
+                  <div class="setting-row"><span>${e(p.job_id)}</span><span class="tag ${p.status === 'PUBLISHED' ? 'good' : p.status === 'FAILED' ? 'danger' : ''}">${e(p.status)}</span></div>
+                `).join('') || '<div class="muted">No publish dispatches recorded yet.</div>'}
+              </div>
+            </div>
+          </div>
+        </section>
+      `;
+    })()}
   `;
+}
+
+// --------------------------------------------------------------------------
+// 15B. SCREEN 8B: MULTI-TENANT SAAS WORKSPACES, TEAM RBAC, BILLING & AGENCY
+// --------------------------------------------------------------------------
+function renderSaaS() {
+  const tab = state.saasTab || 'workspaces';
+  const workspaces = state.workspaces || [];
+  const activeWks = workspaces.find(w => w.id === state.workspaceId) || workspaces[0];
+  const members = state.membersData?.members || [];
+  const invitations = state.membersData?.invitations || [];
+  const ent = state.entitlements || { plan_tier: activeWks?.plan_tier || 'STARTER', subscription_status: 'active_free', limits: {}, usage: {}, features: {} };
+  const plans = state.plansData?.plans || [];
+  const reviewLinks = state.reviewLinks || [];
+  const report = state.agencyReport || { totals: {}, workspaces: [] };
+
+  const tabsHtml = `
+    <div class="saas-tab-bar" role="tablist" aria-label="SaaS Management Sections">
+      ${[
+        ['workspaces', 'Workspaces & Portfolio', 'network'],
+        ['team', `Team & Brand ACLs (${members.length})`, 'users'],
+        ['billing', `Plans & Quotas (${ent.plan_tier})`, 'dollar'],
+        ['agency', `Agency Portals (${reviewLinks.length})`, 'link']
+      ].map(([id, label, ic]) => `
+        <button type="button" role="tab" aria-selected="${tab === id}" class="btn btn-sm ${tab === id ? 'btn-primary' : 'btn-subtle'}" data-action="saas-tab" data-tab="${id}">
+          ${icon(ic)} ${e(label)}
+        </button>
+      `).join('')}
+    </div>
+  `;
+
+  let bodyHtml = '';
+  if (tab === 'workspaces') {
+    bodyHtml = `
+      <div class="section-grid" style="display:grid; grid-template-columns:1.2fr 1fr; gap:24px;">
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Tenant Workspaces</h2>
+              <p>Strict workspace isolation across standard, agency, and client containers</p>
+            </div>
+          </div>
+          <div class="card-list">
+            ${workspaces.map(w => `
+              <div class="setting-row">
+                <div>
+                  <strong>${e(w.name)}</strong>
+                  <small>${e(String(w.kind || 'standard').toUpperCase())} ${w.client_name ? `· Client: ${e(w.client_name)}` : ''} · Plan: ${e(w.plan_tier)} · Your role: <b>${e(w.your_role || 'MEMBER')}</b></small>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  ${w.id === state.workspaceId
+                    ? '<span class="tag good">Active</span>'
+                    : `<button type="button" class="btn btn-sm btn-subtle" data-action="switch-workspace" data-id="${e(w.id)}">Switch</button>`}
+                </div>
+              </div>
+            `).join('') || '<div class="muted">No workspaces loaded.</div>'}
+          </div>
+          ${(report.workspaces?.length) ? `
+            <div style="margin-top:20px;">
+              <h3 style="font-size:14px; margin:0 0 10px;">Agency Portfolio Reporting</h3>
+              <div class="table-wrap">
+                <table class="saas-audit-table">
+                  <thead><tr><th>Workspace</th><th>Kind</th><th>Brands</th><th>Scheduled</th><th>Published</th></tr></thead>
+                  <tbody>
+                    ${report.workspaces.map(r => `
+                      <tr>
+                        <td><b>${e(r.workspace_name)}</b></td>
+                        <td>${e(String(r.kind).toUpperCase())}</td>
+                        <td>${formatNumber(r.brands ?? r.brands_count)}</td>
+                        <td>${formatNumber(r.scheduled_jobs)}</td>
+                        <td>${formatNumber(r.published_posts)}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ` : ''}
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Create Workspace</h2>
+              <p>Spin up an isolated standard, agency, or client-specific workspace</p>
+            </div>
+          </div>
+          <form id="createWorkspaceForm" class="form-stack">
+            <label class="form-label" for="wksName">Workspace Name <input id="wksName" name="name" required minlength="2" placeholder="e.g. Acme Client Workspace" /></label>
+            <label class="form-label" for="wksKind">Workspace Type
+              <select id="wksKind" name="kind" class="select">
+                <option value="standard">Standard Team Workspace</option>
+                <option value="agency">Agency Master Workspace</option>
+                <option value="client">Client Workspace (Requires AGENCY/ENTERPRISE)</option>
+              </select>
+            </label>
+            <label class="form-label" for="wksClientName">Client Organization Name (optional) <input id="wksClientName" name="client_name" placeholder="e.g. Acme Organics Pvt Ltd" /></label>
+            <button type="submit" class="btn btn-primary">${icon('plus')} Create Isolated Workspace</button>
+          </form>
+        </section>
+      </div>
+    `;
+  } else if (tab === 'team') {
+    bodyHtml = `
+      <div class="section-grid" style="display:grid; grid-template-columns:1.25fr 1fr; gap:24px;">
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Workspace Members &amp; Brand Permissions</h2>
+              <p>Enforced backend RBAC: OWNER, ADMIN, EDITOR, APPROVER, VIEWER + per-brand ACLs</p>
+            </div>
+          </div>
+          <div class="card-list">
+            ${members.map(m => `
+              <div class="setting-row" style="align-items:flex-start;">
+                <div>
+                  <strong>${e(m.full_name || m.email)}</strong>
+                  <small>${e(m.email)} · Access: <b>${e(m.brand_access_mode === 'restricted' ? `Restricted (${(m.brand_permissions || []).length} brand ACLs)` : 'All Workspace Brands')}</b></small>
+                </div>
+                <div style="display:flex; gap:8px; align-items:center;">
+                  <span class="tag good">${e(m.role)}</span>
+                  <button type="button" class="btn btn-sm btn-subtle" data-action="edit-member-perms" data-id="${e(m.user_id)}">Permissions</button>
+                </div>
+              </div>
+            `).join('') || '<div class="muted">No members returned.</div>'}
+          </div>
+          <div style="margin-top:20px;">
+            <h3 style="font-size:14px; margin:0 0 10px;">Pending Invitations (${invitations.filter(i => i.status === 'pending').length})</h3>
+            ${invitations.filter(i => i.status === 'pending').map(inv => `
+              <div class="setting-row">
+                <div><strong>${e(inv.email)}</strong><small>Invited as ${e(inv.role)} · Expires ${e(dateLabel(inv.expires_at))}</small></div>
+                <button type="button" class="btn btn-sm btn-danger" data-action="revoke-invite" data-id="${e(inv.id)}">Revoke</button>
+              </div>
+            `).join('') || '<div class="muted">No pending invitations.</div>'}
+            ${state.lastCreatedInvite?.invite_token ? `
+              <div class="notice info" style="margin-top:12px;">
+                ${icon('link')} Invite token created (share securely with teammate): <code>${e(state.lastCreatedInvite.invite_token)}</code>
+              </div>
+            ` : ''}
+          </div>
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Invite Team Member / Join Workspace</h2>
+              <p>Requires OWNER or ADMIN role; checks team seat quota</p>
+            </div>
+          </div>
+          <form id="inviteMemberForm" class="form-stack">
+            <label class="form-label" for="invEmail">Work Email <input id="invEmail" name="email" type="email" required placeholder="teammate@company.com" /></label>
+            <label class="form-label" for="invRole">Role
+              <select id="invRole" name="role" class="select">
+                <option value="EDITOR">EDITOR (Create/Edit/Schedule, cannot Approve)</option>
+                <option value="APPROVER">APPROVER (Approve/Reject only)</option>
+                <option value="ADMIN">ADMIN (Team, Brands &amp; Audit)</option>
+                <option value="VIEWER">VIEWER (Read-Only)</option>
+                <option value="OWNER">OWNER (Full Ownership)</option>
+              </select>
+            </label>
+            <div class="form-group">
+              <div class="form-label" style="margin-bottom:6px;">Optional Per-Brand Restriction (leave unchecked for all brands)</div>
+              ${(state.brands || []).map(b => `
+                <label class="checkbox-line"><input type="checkbox" name="allowed_brand_ids" value="${e(b.id)}" /><span>${e(b.name)}</span></label>
+              `).join('')}
+            </div>
+            <button type="submit" class="btn btn-primary">${icon('send')} Send Workspace Invite</button>
+          </form>
+          <hr style="border:0; border-top:1px solid var(--border-subtle); margin:18px 0;" />
+          <form id="acceptInviteForm" class="form-stack">
+            <label class="form-label" for="accInvToken">Accept Invite Token <input id="accInvToken" name="invite_token" required placeholder="inv_..." /></label>
+            <button type="submit" class="btn btn-subtle">Accept &amp; Join Workspace</button>
+          </form>
+        </section>
+      </div>
+    `;
+  } else if (tab === 'billing') {
+    const u = ent.usage || {};
+    const lim = ent.limits || {};
+    const meterRows = [
+      ['Brands', u.brands || 0, lim.brands || 1, 'brands'],
+      ['Connected Social Accounts', u.social_accounts || 0, lim.social_accounts || 1, 'accounts'],
+      ['Team Seats (Active + Invites)', u.team_members || 0, lim.team_members || 1, 'seats'],
+      ['Scheduled Posts (Month)', u.scheduled_posts_monthly || 0, lim.scheduled_posts_monthly || 1, 'posts'],
+      ['AI Generations (Month)', u.ai_generations_monthly || 0, lim.ai_generations_monthly || 1, 'runs'],
+      ['Media Storage', u.media_storage_mb || 0, lim.media_storage_mb || 1, 'MB'],
+    ];
+    bodyHtml = `
+      <section class="panel panel-pad" style="margin-bottom:24px;">
+        <div class="panel-head">
+          <div>
+            <h2>Current Plan: ${e(ent.plan_tier)} (${e(ent.subscription_status)})</h2>
+            <p>Real-time workspace entitlement meters · Analytics retention window: <b>${e(String(lim.analytics_history_days || 30))} days</b></p>
+          </div>
+          <span class="tag ${state.plansData?.stripe_configured ? 'good' : 'warn'}">${state.plansData?.stripe_configured ? 'Stripe Billing Active' : 'Stripe Unconfigured (Free/Webhook Only)'}</span>
+        </div>
+        <div class="intel-grid-2">
+          ${meterRows.map(([lbl, cur, cap, unit]) => {
+            const pct = Math.min(100, Math.round((Number(cur) / Math.max(1, Number(cap))) * 100));
+            return `
+              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
+                <div style="display:flex; justify-content:space-between; font-size:13px;">
+                  <strong>${e(lbl)}</strong>
+                  <span>${e(String(cur))} / ${e(String(cap))} ${e(unit)} (${pct}%)</span>
+                </div>
+                <div class="saas-meter-track"><div class="saas-meter-fill ${pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : ''}" style="width:${pct}%"></div></div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </section>
+      <div class="saas-tier-grid">
+        ${plans.map(p => `
+          <article class="saas-tier-card ${p.tier === ent.plan_tier ? 'active-tier' : ''}">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:16px;">${e(p.display_name)}</strong>
+              <span class="tag ${p.tier === ent.plan_tier ? 'good' : ''}">$${e(String(p.monthly_price_usd))}/mo</span>
+            </div>
+            <small class="muted">${e(String(p.limits.brands))} brands · ${e(String(p.limits.social_accounts))} accounts · ${e(String(p.limits.team_members))} seats</small>
+            <small class="muted">${e(String(p.limits.scheduled_posts_monthly))} posts/mo · ${e(String(p.limits.ai_generations_monthly))} AI runs/mo</small>
+            <small class="muted">${e(String(p.limits.analytics_history_days))}d analytics · Agency: ${p.features.agency_features ? 'Yes' : 'No'} · Review Links: ${p.features.client_review_links ? 'Yes' : 'No'}</small>
+            ${p.tier === ent.plan_tier
+              ? '<span class="tag good" style="margin-top:auto;">Active Tier</span>'
+              : p.tier === 'STARTER'
+                ? '<span class="muted" style="margin-top:auto; font-size:12px;">Default Free Plan</span>'
+                : `<button type="button" class="btn btn-sm btn-primary" style="margin-top:auto;" data-action="checkout-tier" data-tier="${e(p.tier)}">Upgrade via Stripe Checkout</button>`}
+          </article>
+        `).join('')}
+      </div>
+    `;
+  } else {
+    bodyHtml = `
+      <div class="section-grid" style="display:grid; grid-template-columns:1.25fr 1fr; gap:24px;">
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Client Review Links &amp; Shared Agency Calendar</h2>
+              <p>Tokenized external review portals for client stakeholders without full workspace access</p>
+            </div>
+          </div>
+          ${state.lastCreatedReviewLink?.share_url ? `
+            <div class="notice info" style="margin-bottom:14px;">
+              ${icon('link')} Live Review Portal Link: <a href="${e(state.lastCreatedReviewLink.share_url)}" target="_blank" rel="noopener">${e(state.lastCreatedReviewLink.share_url)}</a>
+            </div>
+          ` : ''}
+          <div class="card-list">
+            ${reviewLinks.map(l => `
+              <div class="setting-row">
+                <div>
+                  <strong>${e(l.title)}</strong>
+                  <small>${(l.content_ids || []).length} items · Decisions: ${l.allow_decision ? 'Allowed' : 'Read-Only'} · Expires ${e(dateLabel(l.expires_at))}</small>
+                </div>
+                ${l.revoked ? '<span class="tag danger">Revoked</span>' : `<button type="button" class="btn btn-sm btn-danger" data-action="revoke-review-link" data-id="${e(l.id)}">Revoke</button>`}
+              </div>
+            `).join('') || '<div class="muted">No client review links created yet.</div>'}
+          </div>
+          <div style="margin-top:20px;">
+            <h3 style="font-size:14px; margin:0 0 10px;">Shared Workspace Calendar (${(state.sharedCalendar || []).length})</h3>
+            ${(state.sharedCalendar || []).slice(0, 6).map(j => `
+              <div class="setting-row"><span>${e(dateLabel(j.scheduled_at || j.run_at))} · ${e(brandName(j.brand_id || j.brand))}</span><span class="tag">${e(j.status)}</span></div>
+            `).join('') || '<div class="muted">No upcoming shared schedule items.</div>'}
+          </div>
+        </section>
+
+        <section class="panel panel-pad">
+          <div class="panel-head">
+            <div>
+              <h2>Create Client Review Link</h2>
+              <p>Select creatives for client preview or sign-off</p>
+            </div>
+          </div>
+          <form id="createReviewLinkForm" class="form-stack">
+            <label class="form-label" for="revLinkTitle">Portal Title <input id="revLinkTitle" name="title" required placeholder="e.g. November Client Batch" /></label>
+            <label class="form-label" for="revLinkBrand">Brand (optional)
+              <select id="revLinkBrand" name="brand_id" class="select">
+                <option value="">All Brands</option>
+                ${(state.brands || []).map(b => `<option value="${e(b.id)}">${e(b.name)}</option>`).join('')}
+              </select>
+            </label>
+            <div class="form-group">
+              <div class="form-label" style="margin-bottom:6px;">Select Deliverables</div>
+              ${state.content.slice(0, 8).map(c => `
+                <label class="checkbox-line"><input type="checkbox" name="content_ids" value="${e(c.id)}" checked /><span>${e(trunc(c.caption, 42))} (${e(c.status)})</span></label>
+              `).join('') || '<div class="muted">Create draft content first.</div>'}
+            </div>
+            <label class="checkbox-line"><input type="checkbox" name="allow_decision" checked /><span>Allow client to Approve / Request Changes</span></label>
+            <label class="form-label" for="revExpiresHrs">Expires In (Hours) <input id="revExpiresHrs" name="expires_hours" type="number" min="1" max="720" value="168" /></label>
+            <button type="submit" class="btn btn-primary">${icon('link')} Generate Secure Portal Link</button>
+          </form>
+        </section>
+      </div>
+    `;
+  }
+
+  return pageHead(
+    'MULTI-TENANT SAAS & AGENCY COMMAND',
+    `${activeWks?.name || 'Workspace Governance'}.`,
+    'Isolate client workspaces, assign 5-tier RBAC roles and per-brand ACLs, track subscription quotas, and share tokenized client review portals.',
+    `
+      <button type="button" class="btn btn-subtle" data-action="open-workspace-switcher">${icon('network')} Switch Workspace</button>
+      <button type="button" class="btn btn-primary" data-action="refresh">${icon('refresh')} Sync SaaS State</button>
+    `
+  ) + tabsHtml + bodyHtml;
 }
 
 // --------------------------------------------------------------------------
@@ -3373,6 +4741,41 @@ function renderSettings() {
       </section>
     </div>
 
+    <!-- Brand Intelligence Profiles (Strict Per-Brand Isolation) -->
+    <section class="panel panel-pad" style="margin-top:24px;">
+      <div class="panel-head">
+        <div>
+          <h2>Brand Intelligence Profiles</h2>
+          <p>Each brand maintains an isolated voice, audience, pillars, color palette, language &amp; restriction boundary</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-primary" data-action="new-brand">${icon('plus')} New Brand</button>
+      </div>
+      <div class="media-card-grid">
+        ${(state.brands?.length ? state.brands : getKnownBrands().map(getBrandRecord)).map(b => {
+          const p = b.profile || {};
+          return `
+            <article class="panel panel-pad" style="background:var(--bg-surface-elevated); display:flex; flex-direction:column; gap:8px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+                <b style="font-size:16px;">${e(b.name)}</b>
+                <span class="tag ${p.configured ? 'good' : 'warn'}">${p.configured ? 'Profile Active' : 'Needs Setup'}</span>
+              </div>
+              <div class="muted" style="font-size:13px;">${e(p.industry || 'Industry unset')} · Lang: <b>${e((p.preferred_language || 'en').toUpperCase())}</b></div>
+              <div style="font-size:12.5px; color:var(--text-muted);"><b>Voice:</b> ${e(p.brand_voice || 'Not configured')}</div>
+              <div class="intel-swatch-row">
+                ${(p.brand_colors || []).map(hex => `<span class="intel-swatch"><span class="intel-swatch-dot" style="background:${e(hex)};"></span>${e(hex)}</span>`).join('')}
+              </div>
+              <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:4px;">
+                ${(p.content_pillars || []).slice(0, 3).map(pl => `<span class="tag">${e(pl)}</span>`).join('')}
+              </div>
+              <button type="button" class="btn btn-sm btn-subtle" style="margin-top:auto;" data-action="edit-brand-profile" data-id="${e(b.id)}">
+                ${icon('sliders')} Configure Brand Profile
+              </button>
+            </article>
+          `;
+        }).join('')}
+      </div>
+    </section>
+
     <!-- Appearance & Preferences -->
     <section class="panel panel-pad" style="margin-top:24px;">
       <div class="panel-head">
@@ -3422,6 +4825,33 @@ function renderSettings() {
         ` : `
           <button class="btn btn-danger" data-action="logout">${icon('logout')} Sign Out of Console</button>
         `}
+      </div>
+    </section>
+
+    <!-- Commercial Privacy, Redacted Export & Deletion -->
+    <section class="panel panel-pad" style="margin-top:24px;">
+      <div class="panel-head">
+        <div>
+          <h2>Privacy Controls, Data Export &amp; Account Lifecycle</h2>
+          <p>Download strictly redacted tenant JSON archives, tune privacy retention, or delete workspaces and accounts</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-subtle" data-action="export-workspace-data">${icon('upload')} Download Data Export (JSON)</button>
+      </div>
+      <div class="section-grid" style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
+        <form id="privacySettingsForm" class="form-stack">
+          <label class="checkbox-line"><input type="checkbox" name="allow_client_review_links" ${state.privacySettings?.allow_client_review_links !== false ? 'checked' : ''} /><span>Allow tokenized client review portals for this workspace</span></label>
+          <label class="checkbox-line"><input type="checkbox" name="redact_emails_in_exports" ${state.privacySettings?.redact_emails_in_exports ? 'checked' : ''} /><span>Redact member emails in workspace archive exports</span></label>
+          <label class="form-label" for="privRetention">Audit Retention (Days, min 30) <input id="privRetention" name="retention_days" type="number" min="30" max="3650" value="${e(String(state.privacySettings?.retention_days || 365))}" /></label>
+          <button type="submit" class="btn btn-primary btn-sm">Save Privacy Policy</button>
+        </form>
+        <div class="panel panel-pad" style="background:var(--bg-surface-elevated); display:flex; flex-direction:column; gap:10px;">
+          <strong style="color:var(--status-danger);">Danger Zone — Workspace &amp; Account Deletion</strong>
+          <small class="muted">Deleting a workspace permanently removes its brands, drafts, and schedules. Account deletion revokes active sessions cleanly.</small>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:auto;">
+            <button type="button" class="btn btn-sm btn-danger" data-action="delete-active-workspace">Delete Active Workspace</button>
+            <button type="button" class="btn btn-sm btn-danger" data-action="open-delete-account">Delete My Account</button>
+          </div>
+        </div>
       </div>
     </section>
   `;
@@ -3550,6 +4980,7 @@ function renderPaletteResults(query = '') {
     { id: 'calendar', title: 'Publishing Calendar', icon: 'calendar', tag: 'Module' },
     { id: 'analytics', title: 'Performance Analytics', icon: 'chart', tag: 'Module' },
     { id: 'operations', title: 'Pipeline Health', icon: 'activity', tag: 'Module' },
+    { id: 'saas', title: 'Team, Billing & Agency', icon: 'users', tag: 'SaaS' },
     { id: 'settings', title: 'Connections & Settings', icon: 'sliders', tag: 'Module' }
   ].filter(p => !q || p.title.toLowerCase().includes(q));
 
@@ -3606,13 +5037,94 @@ function renderPaletteResults(query = '') {
 // --------------------------------------------------------------------------
 // 19. MODALS: CAMPAIGNS, CREATIVE, REVIEW, SCHEDULE, UPLOADS
 // --------------------------------------------------------------------------
+function getKnownBrands() {
+  const fromAccounts = state.accounts.map(a => a.brand).filter(Boolean);
+  const fromBrands = (state.brands || []).map(b => b.slug || b.id).filter(Boolean);
+  const merged = [...new Set([...fromAccounts, ...fromBrands])];
+  return merged.length ? merged : ['default'];
+}
+
 function optionsForBrands(chosen = []) {
-  return [...new Set(state.accounts.map(a => a.brand))].map(b => `
+  return getKnownBrands().map(b => `
     <label class="checkbox-line">
       <input type="checkbox" name="brands" value="${e(b)}" ${chosen.includes(b) ? 'checked' : ''} />
       <span>${e(brandName(b))}</span>
     </label>
   `).join('');
+}
+
+function newBrandModal() {
+  openModal('Create Brand & Intelligence Profile', `
+    <form id="newBrandForm" class="form-stack">
+      <div class="intel-grid-2">
+        <label class="form-label" for="nbName">Brand Name <input id="nbName" name="name" required minlength="2" maxlength="120" placeholder="e.g. YUJ Wellness" /></label>
+        <label class="form-label" for="nbIndustry">Industry <input id="nbIndustry" name="industry" maxlength="120" placeholder="e.g. Holistic Nutrition" /></label>
+      </div>
+      <label class="form-label" for="nbIdentity">Brand Identity &amp; Mission <textarea id="nbIdentity" name="identity_summary" rows="2" placeholder="What the brand stands for and how it serves people..."></textarea></label>
+      <label class="form-label" for="nbAudience">Target Audience <textarea id="nbAudience" name="target_audience" rows="2" placeholder="Demographics, needs, pain points..."></textarea></label>
+      <div class="intel-grid-2">
+        <label class="form-label" for="nbVoice">Brand Voice <input id="nbVoice" name="brand_voice" maxlength="200" placeholder="e.g. Warm, evidence-led, concise" /></label>
+        <label class="form-label" for="nbLang">Preferred Language
+          <select id="nbLang" name="preferred_language">
+            <option value="en">English (en)</option>
+            <option value="hi">Hindi (hi)</option>
+            <option value="hinglish">Hinglish</option>
+            <option value="es">Spanish (es)</option>
+            <option value="fr">French (fr)</option>
+            <option value="de">German (de)</option>
+          </select>
+        </label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Create Isolated Brand ${icon('arrow')}</button>
+      </div>
+    </form>
+  `);
+}
+
+function brandProfileModal(brandId) {
+  const { brand, profile } = getBrandProfileFields(brandId);
+  openModal(`Brand Intelligence · ${brand.name}`, `
+    <div class="notice info" style="margin-bottom:14px;">
+      ${icon('shield')} Every setting below stays strictly isolated to <b>${e(brand.name)}</b> and never leaks into other brands.
+    </div>
+    <form id="brandProfileForm" data-brand-id="${e(brand.id)}" class="form-stack">
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpIndustry">Industry <input id="bpIndustry" name="industry" maxlength="120" value="${e(profile.industry || '')}" placeholder="e.g. Education / Civil Materials" /></label>
+        <label class="form-label" for="bpLang">Preferred Language
+          <select id="bpLang" name="preferred_language">
+            ${[['en', 'English'], ['hi', 'Hindi'], ['hinglish', 'Hinglish'], ['es', 'Spanish'], ['fr', 'French'], ['de', 'German']].map(([k, lbl]) => `
+              <option value="${k}" ${(profile.preferred_language || 'en') === k ? 'selected' : ''}>${lbl} (${k})</option>
+            `).join('')}
+          </select>
+        </label>
+      </div>
+      <label class="form-label" for="bpIdentity">Brand Identity <textarea id="bpIdentity" name="identity_summary" rows="2">${e(profile.identity_summary || '')}</textarea></label>
+      <label class="form-label" for="bpAudience">Target Audience <textarea id="bpAudience" name="target_audience" rows="2">${e(profile.target_audience || '')}</textarea></label>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpVoice">Brand Voice <input id="bpVoice" name="brand_voice" maxlength="240" value="${e(profile.brand_voice || '')}" /></label>
+        <label class="form-label" for="bpColors">Brand Colors (Hex comma-separated) <input id="bpColors" name="brand_colors" value="${e((profile.brand_colors || []).join(', '))}" placeholder="#1F5E4B, #E68A3E" /></label>
+      </div>
+      <label class="form-label" for="bpTone">Tone of Communication <textarea id="bpTone" name="tone_guidelines" rows="2">${e(profile.tone_guidelines || '')}</textarea></label>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpPillars">Content Pillars (one per line) <textarea id="bpPillars" name="content_pillars" rows="3">${e((profile.content_pillars || []).join('\n'))}</textarea></label>
+        <label class="form-label" for="bpProducts">Products &amp; Services (one per line) <textarea id="bpProducts" name="products_services" rows="3">${e((profile.products_services || []).join('\n'))}</textarea></label>
+      </div>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpCompetitors">Competitors (comma or newline) <textarea id="bpCompetitors" name="competitors" rows="2">${e((profile.competitors || []).join('\n'))}</textarea></label>
+        <label class="form-label" for="bpVisual">Visual Identity <textarea id="bpVisual" name="visual_identity" rows="2">${e(profile.visual_identity || '')}</textarea></label>
+      </div>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpLogo">Logo URL or Uploaded Path <input id="bpLogo" name="logo_url" value="${e(profile.logo_url || '')}" placeholder="https://... or /uploads/..." /></label>
+        <label class="form-label" for="bpRestrict">Content Restrictions (comma-separated forbidden claims/words) <input id="bpRestrict" name="content_restrictions" value="${e(profile.content_restrictions || '')}" placeholder="e.g. guaranteed results, miracle cure" /></label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Brand Profile ${icon('check')}</button>
+      </div>
+    </form>
+  `);
 }
 
 function newCampaignModal() {
@@ -3757,8 +5269,12 @@ function reviewModal(id) {
   const c = state.content.find(c => c.id === id);
   if (!c) return toast('Creative record not found', 'error');
   const url = previewUrl(c);
+  const score = state.contentScores?.[c.id] || buildDemoQualityScore({ content: c, brand_id: c.brand });
+  const verInfo = state.contentVersions?.[c.id];
+  const brief = c.creative_brief || null;
+  const editable = c.status === 'draft';
 
-  openModal(c.status === 'draft' ? 'Review & Edit Creative' : 'Creative Details', `
+  openModal(editable ? 'Review, Audit Quality & Edit Creative' : 'Creative Details', `
     <div class="form-stack">
       <div style="display:flex; gap:18px; align-items:flex-start;">
         <div style="height:150px; width:120px; flex-shrink:0; border-radius:var(--radius-md); background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); overflow:hidden;">
@@ -3773,33 +5289,68 @@ function reviewModal(id) {
           `}
         </div>
         <div>
-          <div class="eyebrow">${e(brandName(c.brand))}</div>
+          <div class="eyebrow">${e(brandName(c.brand))} · VERSION ${e(c.current_version || 1)}</div>
           <h3 style="font-size:18px; font-weight:750; margin:4px 0 8px; color:var(--text-primary);">${e(campaignName(c.campaign_id))}</h3>
-          <div style="margin-bottom:8px;">${tag(c.status)} <span class="tag">${e(c.content_type || 'image')}</span></div>
-          <p class="muted" style="font-size:14px;">
-            Rendered deterministically by Engine15 or manually uploaded. Captions can be edited prior to human approval.
+          <div style="margin-bottom:8px; display:flex; gap:6px; flex-wrap:wrap;">
+            ${tag(c.status)}
+            <span class="tag">${e(c.content_type || 'image')}</span>
+            <span class="tag">${e((c.language || 'en').toUpperCase())}</span>
+          </div>
+          <p class="muted" style="font-size:13.5px;">
+            AI-assisted outputs remain editable drafts locked to version history. Any edit invalidates prior approval.
           </p>
         </div>
       </div>
 
+      ${renderQualityScorecardHtml(score)}
+
+      <div style="display:flex; justify-content:flex-end;">
+        <button type="button" class="btn btn-sm btn-subtle" data-action="score-content" data-id="${e(c.id)}">
+          ${icon('shield')} Re-run 8-Point Quality Audit
+        </button>
+      </div>
+
       <form id="reviewForm" data-id="${e(c.id)}" class="form-stack">
-        <label class="form-label">
+        <label class="form-label" for="revCaption">
           Post Caption
-          <textarea name="caption" required maxlength="2200" ${c.status === 'draft' ? '' : 'readonly'}>${e(c.caption)}</textarea>
+          <textarea id="revCaption" name="caption" rows="4" required maxlength="2200" ${editable ? '' : 'readonly'}>${e(c.caption)}</textarea>
         </label>
-        <label class="form-label">
+        <label class="form-label" for="revHashtags">
+          Hashtags (space or comma separated)
+          <input id="revHashtags" type="text" name="hashtags" value="${e((c.hashtags || []).join(' '))}" ${editable ? '' : 'readonly'} />
+        </label>
+        <label class="form-label" for="revAltText">
           Accessibility Alt Text
-          <textarea name="alt_text" maxlength="1000" ${c.status === 'draft' ? '' : 'readonly'}>${e(c.alt_text || '')}</textarea>
+          <textarea id="revAltText" name="alt_text" rows="2" maxlength="1000" ${editable ? '' : 'readonly'}>${e(c.alt_text || '')}</textarea>
         </label>
 
+        ${brief ? `
+          <details class="panel panel-pad" style="background:var(--bg-surface-elevated);" open>
+            <summary style="cursor:pointer; font-weight:700; font-size:13.5px;">Editable Creative Brief (${e(brief.format_type || c.content_type)})</summary>
+            <div class="form-stack" style="margin-top:10px;">
+              <label class="form-label" for="revConcept">Concept <textarea id="revConcept" name="brief_concept" rows="2" ${editable ? '' : 'readonly'}>${e(brief.concept || '')}</textarea></label>
+              <label class="form-label" for="revHook">Hook <input id="revHook" type="text" name="brief_hook" value="${e(brief.hook || '')}" ${editable ? '' : 'readonly'} /></label>
+              <label class="form-label" for="revVisual">Visual Direction <textarea id="revVisual" name="brief_visual_direction" rows="2" ${editable ? '' : 'readonly'}>${e(brief.visual_direction || '')}</textarea></label>
+              <label class="form-label" for="revCta">CTA <input id="revCta" type="text" name="brief_cta" value="${e(brief.cta || '')}" ${editable ? '' : 'readonly'} /></label>
+            </div>
+          </details>
+        ` : ''}
+
+        ${verInfo?.versions?.length ? `
+          <div style="font-size:12px; color:var(--text-muted); padding:8px 10px; border-radius:var(--radius-md); background:var(--bg-surface-elevated);">
+            <b>Version History:</b> ${verInfo.versions.map(v => `v${e(v.version_number)} (${dateLabel(v.created_at)})`).join(' · ')}
+          </div>
+        ` : ''}
+
         <div class="form-help">
-          Captions can be modified while the creative is in draft status. After human approval, edits are locked.
+          Human reviewer certification is required before scheduling. Quality audits never auto-approve.
         </div>
 
         <div class="form-actions">
           <button class="btn btn-subtle" type="button" data-action="close-modal">Close</button>
-          ${c.status === 'draft' ? `
-            <button class="btn btn-subtle" type="submit">Save Changes</button>
+          ${editable ? `
+            <button class="btn btn-subtle" type="submit">Save New Version</button>
+            <button class="btn btn-danger" type="button" data-action="reject" data-id="${e(c.id)}">Reject</button>
             <button class="btn btn-primary" type="button" data-action="approve" data-id="${e(c.id)}">
               ${icon('check')} Approve Creative
             </button>
@@ -3818,7 +5369,8 @@ function scheduleModal(contentId) {
   const c = state.content.find(x => x.id === contentId);
   if (!c) return toast('Content not found', 'error');
   if (c.status !== 'approved') return toast('Only approved content can be scheduled', 'error');
-  const matching = state.accounts.filter(a => a.brand === c.brand && a.ready);
+  const brandMatches = state.accounts.filter(a => a.brand === c.brand && a.ready);
+  const matching = brandMatches.length ? brandMatches : state.accounts.filter(a => a.ready);
   const when = new Date(Date.now() + 86400000);
   when.setHours(18, 0, 0, 0);
   const localDateTime = `${localISO(when)}T18:00`;
@@ -3862,7 +5414,7 @@ function uploadModal() {
       <label class="form-label">
         Brand Association
         <select name="brand">
-          ${[...new Set(state.accounts.map(a => a.brand))].map(b => `
+          ${getKnownBrands().map(b => `
             <option value="${e(b)}">${e(brandName(b))}</option>
           `).join('')}
         </select>
@@ -3979,33 +5531,149 @@ function jobModal(id) {
   `);
 }
 
+const SAAS_NOTIFICATION_EVENTS = [
+  ['content_awaiting_approval', 'Content awaiting approval'],
+  ['content_approved', 'Content approved'],
+  ['content_rejected', 'Content rejected'],
+  ['post_published', 'Post successfully published'],
+  ['publishing_failed', 'Publishing failed'],
+  ['instagram_token_expiring', 'Instagram token expiring'],
+  ['account_disconnected', 'Account disconnected'],
+  ['scheduled_job_failed', 'Scheduled job failed']
+];
+
+function showUpgradePromptModal(detail) {
+  openModal('Workspace Plan Upgrade Required', `
+    <div class="form-stack">
+      <div class="notice">${icon('alert')} ${e(detail?.message || 'Workspace limit reached.')}</div>
+      <div class="setting-row"><span>Current Plan Tier</span><strong>${e(detail?.plan_tier || 'STARTER')}</strong></div>
+      <div class="setting-row"><span>Recommended Tier</span><strong class="tag good">${e(detail?.recommended_tier || 'PRO')}</strong></div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-subtle" data-action="close-modal">Dismiss</button>
+        <button type="button" class="btn btn-primary" data-action="checkout-tier" data-tier="${e(detail?.recommended_tier || 'PRO')}">View Billing &amp; Upgrade</button>
+      </div>
+    </div>
+  `);
+}
+
+function workspaceSwitcherModal() {
+  const wks = state.workspaces || [];
+  openModal('Switch SaaS Workspace', `
+    <div class="form-stack">
+      ${wks.map(w => `
+        <div class="setting-row">
+          <div>
+            <strong>${e(w.name)}</strong>
+            <small>${e(String(w.kind || 'standard').toUpperCase())} · ${e(w.plan_tier)} · Role: ${e(w.your_role || 'OWNER')}</small>
+          </div>
+          ${w.id === state.workspaceId
+            ? '<span class="tag good">Current</span>'
+            : `<button type="button" class="btn btn-sm btn-primary" data-action="switch-workspace" data-id="${e(w.id)}">Switch</button>`}
+        </div>
+      `).join('')}
+      <div class="form-actions" style="margin-top:8px;">
+        <button type="button" class="btn btn-subtle" data-action="navigate" data-target="saas">Manage Workspaces &amp; Team ↗</button>
+      </div>
+    </div>
+  `);
+}
+
+function memberPermissionsModal(targetUserId) {
+  const member = (state.membersData?.members || []).find(m => m.user_id === targetUserId);
+  if (!member) return toast('Team member not found', 'error');
+  const existingMap = new Map((member.brand_permissions || []).map(bp => [bp.brand_id, bp]));
+  openModal(`Team Permissions · ${member.full_name || member.email}`, `
+    <form id="memberPermsForm" data-user-id="${e(member.user_id)}" class="form-stack">
+      <label class="form-label" for="mpRole">Workspace Role
+        <select id="mpRole" name="role" class="select">
+          ${['OWNER', 'ADMIN', 'EDITOR', 'APPROVER', 'VIEWER'].map(r => `<option value="${r}" ${member.role === r ? 'selected' : ''}>${r}</option>`).join('')}
+        </select>
+      </label>
+      <label class="form-label" for="mpMode">Brand Access Boundary
+        <select id="mpMode" name="brand_access_mode" class="select">
+          <option value="all" ${member.brand_access_mode !== 'restricted' ? 'selected' : ''}>All Brands in Workspace</option>
+          <option value="restricted" ${member.brand_access_mode === 'restricted' ? 'selected' : ''}>Restricted to Selected Brands</option>
+        </select>
+      </label>
+      <div class="form-group">
+        <div class="form-label" style="margin-bottom:6px;">Per-Brand ACLs (used when Restricted)</div>
+        ${(state.brands || []).map(b => {
+          const bp = existingMap.get(b.id) || {};
+          return `
+            <div class="setting-row" style="gap:8px; flex-wrap:wrap;">
+              <strong>${e(b.name)}</strong>
+              <div style="display:flex; gap:10px; flex-wrap:wrap; font-size:12px;">
+                <label class="checkbox-line"><input type="checkbox" name="bp_${e(b.id)}_view" ${bp.can_view ? 'checked' : ''} />View</label>
+                <label class="checkbox-line"><input type="checkbox" name="bp_${e(b.id)}_edit" ${bp.can_edit ? 'checked' : ''} />Edit</label>
+                <label class="checkbox-line"><input type="checkbox" name="bp_${e(b.id)}_approve" ${bp.can_approve ? 'checked' : ''} />Approve</label>
+                <label class="checkbox-line"><input type="checkbox" name="bp_${e(b.id)}_publish" ${bp.can_publish ? 'checked' : ''} />Publish</label>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save Role &amp; Brand ACLs</button>
+      </div>
+    </form>
+  `);
+}
+
 function notificationsModal() {
   const alerts = state.ops.alerts || [];
   const drafts = state.content.filter(c => c.status === 'draft');
+  const feed = state.notifications || [];
+  const prefs = state.notificationPrefs || { in_app_enabled: true, email_enabled: false, email_address: '', events: {} };
 
-  openModal('Workspace Notifications & Alerts', `
+  openModal('Notifications Center & Email Preferences', `
     <div class="form-stack">
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <strong>Activity Notifications (${feed.filter(n => !n.read).length} unread)</strong>
+        <button type="button" class="btn btn-sm btn-subtle" data-action="mark-all-notifications-read">Mark All Read</button>
+      </div>
+
       ${alerts.map(a => `
-        <div class="notice">
-          ${icon('alert')} ${e(a.kind.replaceAll('_', ' '))} · ${e(String(a.count || 1))} affected
-        </div>
+        <div class="notice">${icon('alert')} ${e(a.kind.replaceAll('_', ' '))} · ${e(String(a.count || 1))} affected</div>
       `).join('')}
 
       ${drafts.length ? `
-        <div class="notice info">
-          ${icon('check')} ${drafts.length} creative draft${drafts.length > 1 ? 's' : ''} awaiting your explicit approval.
-        </div>
+        <div class="notice info">${icon('check')} ${drafts.length} creative draft${drafts.length > 1 ? 's' : ''} awaiting human approval.</div>
       ` : ''}
 
-      ${!alerts.length && !drafts.length ? `
-        <div class="notice info">
-          ${icon('circleCheck')} All caught up. Zero critical alerts or pending reviews.
-        </div>
-      ` : ''}
+      <div class="card-list" style="max-height:240px; overflow:auto;">
+        ${feed.slice(0, 12).map(n => `
+          <div class="saas-notif-row ${n.read ? '' : 'unread'}">
+            <div>
+              <strong>${e(n.title)}</strong>
+              <small style="display:block;" class="muted">${e(n.message)}</small>
+              <small class="muted">${e(n.event_type)} · Email: ${e(n.email_status || 'skipped')}</small>
+            </div>
+            ${!n.read ? `<button type="button" class="btn btn-sm btn-subtle" data-action="mark-notification-read" data-id="${e(n.id)}">Read</button>` : '<span class="tag good">Read</span>'}
+          </div>
+        `).join('') || '<div class="muted">No event notifications recorded yet.</div>'}
+      </div>
 
-      <button class="btn btn-primary" data-action="navigate" data-target="reviews" type="button">
-        Go to Review Queue
-      </button>
+      <hr style="border:0; border-top:1px solid var(--border-subtle); margin:6px 0;" />
+      <form id="notifPrefsForm" class="form-stack">
+        <strong>Notification Channels &amp; Event Preferences</strong>
+        <div class="intel-grid-2">
+          <label class="checkbox-line"><input type="checkbox" name="in_app_enabled" ${prefs.in_app_enabled !== false ? 'checked' : ''} /><span>In-App Alerts Enabled</span></label>
+          <label class="checkbox-line"><input type="checkbox" name="email_enabled" ${prefs.email_enabled ? 'checked' : ''} /><span>Email Notifications (when SMTP/Resend configured)</span></label>
+        </div>
+        <label class="form-label" for="npEmailAddr">Email Recipient <input id="npEmailAddr" name="email_address" type="email" value="${e(prefs.email_address || '')}" placeholder="alerts@company.com" /></label>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:6px; font-size:12.5px;">
+          ${SAAS_NOTIFICATION_EVENTS.map(([evKey, evLabel]) => {
+            const evCfg = prefs.events?.[evKey];
+            const isChecked = typeof evCfg === 'object' ? (evCfg.in_app !== false || evCfg.email !== false) : (evCfg !== false);
+            return `<label class="checkbox-line"><input type="checkbox" name="ev_${e(evKey)}" ${isChecked ? 'checked' : ''} /><span>${e(evLabel)}</span></label>`;
+          }).join('')}
+        </div>
+        <div class="form-actions">
+          <button type="button" class="btn btn-subtle" data-action="navigate" data-target="reviews">Review Queue</button>
+          <button type="submit" class="btn btn-primary">Save Preferences</button>
+        </div>
+      </form>
     </div>
   `);
 }
@@ -4179,6 +5847,23 @@ async function handleAction(btn) {
       toast('Performance metrics synchronized');
       return;
     }
+    if (act === 'export-report') {
+      const report = {
+        exported_at: new Date().toISOString(),
+        mode: env.mode,
+        analytics: getAggregatedAnalytics()
+      };
+      if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
+        const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = `yuj_analytics_report_${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      }
+      toast('Analytics report exported.');
+      return;
+    }
     if (act === 'close-palette') return closeCommandPalette();
     if (act === 'toggle-theme') return toggleTheme();
     if (act === 'toggle-campaign-view') {
@@ -4276,7 +5961,158 @@ async function handleAction(btn) {
     }
     if (act === 'open-review') {
       closeCommandPalette();
+      if (!isDemo()) {
+        try {
+          const [ver, sc] = await Promise.allSettled([
+            gatewayFetch(`/api/v1/content/${encodeURIComponent(id)}/versions`),
+            gatewayFetch('/api/v1/intelligence/score', { method: 'POST', body: JSON.stringify({ content_id: id }) })
+          ]);
+          if (ver.status === 'fulfilled' && ver.value) state.contentVersions[id] = ver.value;
+          if (sc.status === 'fulfilled' && sc.value) state.contentScores[id] = sc.value;
+        } catch {}
+      }
       return reviewModal(id);
+    }
+    if (act === 'score-content') {
+      const c = state.content.find(x => x.id === id);
+      if (!c) return toast('Content draft not found', 'error');
+      const res = isDemo()
+        ? buildDemoQualityScore({ content: c, brand_id: c.brand })
+        : await gatewayFetch('/api/v1/intelligence/score', { method: 'POST', body: JSON.stringify({ content_id: id }) });
+      state.contentScores[id] = res;
+      if ($('modalOverlay')?.classList.contains('open')) reviewModal(id);
+      else render();
+      toast(`Quality audit: ${res.overall_score}/100 (human approval still required)`);
+      return;
+    }
+    if (act === 'edit-brand-profile') return brandProfileModal(id);
+    if (act === 'new-brand') return newBrandModal();
+    if (act === 'switch-caption-style') {
+      const st = btn.dataset?.style || 'educational';
+      state.selectedCaptionStyle = st;
+      if (state.activeCaptions?.variants) {
+        const match = state.activeCaptions.variants.find(v => v.style === st);
+        if (match && state.activeBrief) {
+          state.activeBrief.caption_style = st;
+          state.activeBrief.caption = match.caption;
+          state.activeBrief.hook = match.hook || state.activeBrief.hook;
+          state.activeBrief.cta = match.cta || state.activeBrief.cta;
+        }
+      }
+      return render();
+    }
+    if (act === 'use-brief-variant') {
+      const idx = Number(btn.dataset?.index);
+      const variant = state.activeCaptions?.variants?.[idx];
+      if (variant && state.activeBrief) {
+        state.activeBrief.caption = variant.caption;
+        state.activeBrief.caption_style = variant.style;
+        state.selectedCaptionStyle = variant.style;
+        render();
+        toast(`Applied ${variant.style} caption to brief`);
+      }
+      return;
+    }
+    if (act === 'save-brief-draft') {
+      const brief = state.activeBrief;
+      if (!brief) return toast('Generate a creative brief first', 'error');
+      if (isDemo()) {
+        mutateDemo(d => {
+          d.content.unshift({
+            id: rid('draft'),
+            brand: brief.brand_id,
+            campaign_id: brief.campaign_id || state.selectedCampaign || null,
+            caption: brief.caption,
+            hashtags: brief.hashtags || [],
+            content_type: brief.format_type || 'image',
+            language: brief.language || 'en',
+            alt_text: brief.on_screen_text?.[0] || brief.topic,
+            creative_brief: brief,
+            status: 'draft',
+            current_version: 1,
+            created_at: new Date().toISOString()
+          });
+        }, 'Creative brief saved as unapproved draft in Review Queue');
+        return navigate('reviews');
+      }
+      await gatewayFetch('/api/v1/content', {
+        method: 'POST',
+        body: JSON.stringify({
+          brand_id: brief.brand_id,
+          campaign_id: brief.campaign_id || state.selectedCampaign || null,
+          content_type: brief.format_type || 'image',
+          caption: brief.caption,
+          hashtags: brief.hashtags || [],
+          alt_text: brief.on_screen_text?.[0] || brief.topic,
+          language: brief.language || 'en',
+          creative_brief: brief,
+          intelligence_meta: { brief_id: brief.id, pillar: brief.content_pillar, caption_style: brief.caption_style }
+        })
+      });
+      await refreshAll(true);
+      toast('Brief saved as versioned Draft in Review Queue.');
+      return navigate('reviews');
+    }
+    if (act === 'load-strategy-to-plan') {
+      const strat = state.activeStrategy;
+      if (!strat?.items?.length) return toast('Generate a strategy first', 'error');
+      state.plannerBrand = strat.brand_id;
+      state.plannerTopics = strat.items.slice(0, 7).map(x => x.topic).join('\n');
+      render();
+      toast('Loaded top 7 strategy topics into the Weekly Editorial Brief composer.');
+      return;
+    }
+    if (act === 'brief-from-strategy') {
+      const idx = Number(btn.dataset?.index);
+      const item = state.activeStrategy?.items?.[idx];
+      if (!item) return;
+      state.intelBrand = state.activeStrategy.brand_id;
+      state.briefFormat = item.recommended_format || 'reel';
+      const payload = {
+        brand_id: state.activeStrategy.brand_id,
+        campaign_id: state.activeStrategy.campaign_id || state.selectedCampaign || null,
+        format_type: item.recommended_format || 'reel',
+        topic: item.topic,
+        caption_style: state.selectedCaptionStyle || 'educational',
+        marketing_objective: item.marketing_objective,
+        content_pillar: item.pillar
+      };
+      if (isDemo()) {
+        state.activeBrief = buildDemoBrief(payload);
+        state.activeCaptions = buildDemoCaptions(payload);
+      } else {
+        const [bRes, cRes] = await Promise.all([
+          gatewayFetch('/api/v1/intelligence/brief', { method: 'POST', body: JSON.stringify(payload) }),
+          gatewayFetch('/api/v1/intelligence/captions', { method: 'POST', body: JSON.stringify(payload) })
+        ]);
+        state.activeBrief = bRes;
+        state.activeCaptions = cRes;
+      }
+      return navigate('creative');
+    }
+    if (act === 'brief-from-slot') {
+      const slot = state.plans.flatMap(p => p.slots || []).find(s => s.id === id);
+      if (!slot) return toast('Editorial slot not found', 'error');
+      state.intelBrand = slot.brand;
+      const payload = {
+        brand_id: slot.brand,
+        campaign_id: slot.campaign_id,
+        format_type: slot.recommended_format || 'image',
+        topic: slot.topic,
+        caption_style: 'educational'
+      };
+      if (isDemo()) {
+        state.activeBrief = buildDemoBrief(payload);
+        state.activeCaptions = buildDemoCaptions(payload);
+      } else {
+        const [bRes, cRes] = await Promise.all([
+          gatewayFetch('/api/v1/intelligence/brief', { method: 'POST', body: JSON.stringify(payload) }),
+          gatewayFetch('/api/v1/intelligence/captions', { method: 'POST', body: JSON.stringify(payload) })
+        ]);
+        state.activeBrief = bRes;
+        state.activeCaptions = cRes;
+      }
+      return navigate('creative');
     }
     if (act === 'schedule') return scheduleModal(id);
     if (act === 'upload-draft') return uploadModal();
@@ -4350,6 +6186,139 @@ async function handleAction(btn) {
       toast('Demo workspace reset to clean initial state');
       return;
     }
+    if (act === 'saas-tab') {
+      state.saasTab = btn.dataset?.tab || 'workspaces';
+      return render();
+    }
+    if (act === 'open-workspace-switcher') return workspaceSwitcherModal();
+    if (act === 'switch-workspace') {
+      if (isDemo()) {
+        state.workspaceId = id;
+        applyDemoData();
+        closeModal();
+        render();
+        toast('Switched active demo workspace');
+        return;
+      }
+      const switched = await gatewayFetch(`/api/v1/workspaces/${encodeURIComponent(id)}/switch`, { method: 'POST' });
+      state.workspaceId = switched?.id || id;
+      if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
+      closeModal();
+      await refreshAll(true);
+      toast(`Switched workspace to ${switched?.name || id}`);
+      return;
+    }
+    if (act === 'edit-member-perms') return memberPermissionsModal(id);
+    if (act === 'revoke-invite') {
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const inv = (d.membersData?.invitations || []).find(i => i.id === id);
+          if (inv) inv.status = 'revoked';
+        }, 'Invitation revoked');
+      }
+      await gatewayFetch(`/api/v1/workspaces/invitations/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await refreshAll(true);
+      toast('Invitation revoked.');
+      return;
+    }
+    if (act === 'checkout-tier') {
+      const tier = btn.dataset?.tier || 'PRO';
+      if (isDemo()) {
+        toast(`Preview mode uses seeded ${tier} tier limits. In live mode, Stripe Checkout confirms payment before upgrading.`);
+        return;
+      }
+      const res = await gatewayFetch('/api/v1/billing/checkout-session', {
+        method: 'POST',
+        body: JSON.stringify({
+          target_tier: tier,
+          success_url: window.location.origin + '/?checkout=success',
+          cancel_url: window.location.origin + '/?checkout=cancelled'
+        })
+      });
+      if (res?.checkout_url && typeof window !== 'undefined') window.location.assign(res.checkout_url);
+      return;
+    }
+    if (act === 'revoke-review-link') {
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const lnk = (d.reviewLinks || []).find(r => r.id === id);
+          if (lnk) lnk.revoked = true;
+        }, 'Review link revoked');
+      }
+      await gatewayFetch(`/api/v1/agency/review-links/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      await refreshAll(true);
+      toast('Client review link revoked.');
+      return;
+    }
+    if (act === 'mark-notification-read') {
+      if (isDemo()) {
+        const n = (state.data?.notifications || []).find(x => x.id === id);
+        if (n) n.read = true;
+        applyDemoData();
+        notificationsModal();
+        render();
+        return;
+      }
+      await gatewayFetch(`/api/v1/notifications/${encodeURIComponent(id)}/read`, { method: 'POST' });
+      await refreshAll(true);
+      notificationsModal();
+      return;
+    }
+    if (act === 'mark-all-notifications-read') {
+      if (isDemo()) {
+        (state.data?.notifications || []).forEach(n => { n.read = true; });
+        applyDemoData();
+        notificationsModal();
+        render();
+        return;
+      }
+      await gatewayFetch('/api/v1/notifications/read-all', { method: 'POST' });
+      await refreshAll(true);
+      notificationsModal();
+      return;
+    }
+    if (act === 'export-workspace-data') {
+      const data = isDemo()
+        ? { workspace: (state.workspaces || []).find(w => w.id === state.workspaceId), brands: state.brands, campaigns: state.campaigns, content: state.content, secrets_redacted: true }
+        : await gatewayFetch('/api/v1/privacy/export');
+      if (data && typeof document !== 'undefined') {
+        const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `yuj-workspace-export-${state.workspaceId || 'data'}.json`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        toast('Workspace archive downloaded (OAuth tokens redacted).');
+      }
+      return;
+    }
+    if (act === 'delete-active-workspace') {
+      if (isDemo()) {
+        toast('Preview mode cannot delete the seeded demo workspace.', 'error');
+        return;
+      }
+      if (typeof confirm !== 'undefined' && !confirm('Permanently delete the active workspace and all its brands and drafts?')) return;
+      await gatewayFetch(`/api/v1/workspaces/${encodeURIComponent(state.workspaceId)}`, { method: 'DELETE' });
+      state.workspaceId = '';
+      await refreshAll(true);
+      toast('Workspace deleted cleanly.');
+      return;
+    }
+    if (act === 'open-delete-account') {
+      openModal('Delete Account Permanently', `
+        <form id="deleteAccountForm" class="form-stack">
+          <div class="notice">${icon('alert')} Type <code>DELETE MY ACCOUNT</code> to permanently remove your user login and owned personal workspaces.</div>
+          <label class="form-label" for="delConfirmPhrase">Confirmation Phrase <input id="delConfirmPhrase" name="confirm_phrase" required placeholder="DELETE MY ACCOUNT" /></label>
+          <label class="form-label" for="delAcctPass">Current Password (if email account) <input id="delAcctPass" name="password" type="password" /></label>
+          <div class="form-actions">
+            <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
+            <button type="submit" class="btn btn-danger">Permanently Delete Account</button>
+          </div>
+        </form>
+      `);
+      return;
+    }
     if (act === 'logout') return logout();
     if (act === 'suggest-topics') {
       const campaign = state.campaigns.find(c => c.id === state.selectedCampaign);
@@ -4391,7 +6360,7 @@ async function handleAction(btn) {
     }
     if (act === 'approve') {
       const c = state.content.find(x => x.id === id);
-      if (!c || c.status !== 'draft') return toast('Only draft content can be approved', 'error');
+      if (!c || !['draft', 'in_review'].includes(String(c.status).toLowerCase())) return toast('Only draft content can be approved', 'error');
       if (typeof confirm !== 'undefined' && !confirm('Approve this creative for publishing? Verify imagery, factual claims, and copy first.')) return;
       state.busy = true;
       try {
@@ -4409,6 +6378,31 @@ async function handleAction(btn) {
         closeModal();
         await refreshAll(true);
         toast('Creative successfully approved by human reviewer.');
+      } finally {
+        state.busy = false;
+      }
+      return;
+    }
+    if (act === 'reject') {
+      const c = state.content.find(x => x.id === id);
+      if (!c || !['draft', 'in_review'].includes(String(c.status).toLowerCase())) return toast('Only draft content can be rejected', 'error');
+      const reason = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Reason for rejecting this draft:', 'Needs revision') : 'Needs revision';
+      if (reason === null) return;
+      state.busy = true;
+      try {
+        if (isDemo()) {
+          return mutateDemo(d => {
+            const item = d.content.find(x => x.id === id);
+            if (item) {
+              item.status = 'rejected';
+              item.rejection_reason = reason;
+            }
+          }, 'Creative rejected');
+        }
+        await sendJSON(`/v1/content/${encodeURIComponent(id)}/reject`, { comment: reason });
+        closeModal();
+        await refreshAll(true);
+        toast('Creative returned to rejected state.');
       } finally {
         state.busy = false;
       }
@@ -4443,6 +6437,47 @@ async function handleAction(btn) {
   }
 }
 
+const _brandEnsureInFlight = {};
+
+async function ensureLiveWorkspaceBrandId(requestedBrandId) {
+  if (requestedBrandId && requestedBrandId !== 'default') return requestedBrandId;
+  if (Array.isArray(state.brands) && state.brands.length) return state.brands[0].id;
+
+  const wksKey = state.workspaceId || '_default';
+  if (!_brandEnsureInFlight[wksKey]) {
+    _brandEnsureInFlight[wksKey] = (async () => {
+      const existing = await gatewayFetch('/api/v1/brands');
+      if (Array.isArray(existing) && existing.length) {
+        state.brands = existing;
+        return existing[0].id;
+      }
+      try {
+        const createdBrand = await gatewayFetch('/api/v1/brands', {
+          method: 'POST',
+          body: JSON.stringify({ name: 'Workspace Brand', description: 'Default workspace brand' })
+        });
+        if (createdBrand?.id) {
+          state.brands = [createdBrand];
+          return createdBrand.id;
+        }
+      } catch (err) {
+        const msg = String(err?.message || '').toLowerCase();
+        if (!msg.includes('already exists')) throw err;
+        const refreshed = await gatewayFetch('/api/v1/brands');
+        if (Array.isArray(refreshed) && refreshed.length) {
+          state.brands = refreshed;
+          const match = refreshed.find(b => b.slug === 'workspace-brand') || refreshed[0];
+          return match.id;
+        }
+      }
+      return requestedBrandId;
+    })().finally(() => {
+      delete _brandEnsureInFlight[wksKey];
+    });
+  }
+  return _brandEnsureInFlight[wksKey];
+}
+
 async function handleForm(form) {
   if (state.busy) return;
   state.busy = true;
@@ -4450,6 +6485,122 @@ async function handleForm(form) {
   const obj = Object.fromEntries(fd.entries());
 
   try {
+    if (form.id === 'newBrandForm') {
+      const profile = {
+        identity_summary: String(obj.identity_summary || '').trim(),
+        target_audience: String(obj.target_audience || '').trim(),
+        industry: String(obj.industry || '').trim(),
+        brand_voice: String(obj.brand_voice || '').trim(),
+        preferred_language: obj.preferred_language || 'en'
+      };
+      if (isDemo()) {
+        const id = String(obj.name || 'brand').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || rid('brand');
+        mutateDemo(d => {
+          d.brands = d.brands || [];
+          d.brands.push({ id, slug: id, name: String(obj.name).trim(), description: profile.identity_summary, approval_required: true, timezone: 'Asia/Kolkata', profile: { ...profile, configured: true, content_pillars: [], products_services: [], competitors: [], brand_colors: ['#F28C45', '#171A20'] } });
+        }, 'Brand intelligence profile created');
+        return;
+      }
+      await gatewayFetch('/api/v1/brands', { method: 'POST', body: JSON.stringify({ name: String(obj.name).trim(), description: profile.identity_summary, profile }) });
+      closeModal();
+      await refreshAll(true);
+      toast('Brand created with isolated profile.');
+      return;
+    }
+
+    if (form.id === 'brandProfileForm') {
+      const brandId = form.dataset?.brandId;
+      const splitLines = v => String(v || '').split(/[\r\n,]+/).map(x => x.trim()).filter(Boolean);
+      const profilePayload = {
+        identity_summary: String(obj.identity_summary || '').trim(),
+        target_audience: String(obj.target_audience || '').trim(),
+        industry: String(obj.industry || '').trim(),
+        brand_voice: String(obj.brand_voice || '').trim(),
+        tone_guidelines: String(obj.tone_guidelines || '').trim(),
+        content_pillars: splitLines(obj.content_pillars),
+        products_services: splitLines(obj.products_services),
+        competitors: splitLines(obj.competitors),
+        visual_identity: String(obj.visual_identity || '').trim(),
+        brand_colors: splitLines(obj.brand_colors),
+        logo_url: String(obj.logo_url || '').trim() || null,
+        content_restrictions: String(obj.content_restrictions || '').trim(),
+        preferred_language: obj.preferred_language || 'en'
+      };
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const target = (d.brands || []).find(b => b.id === brandId || b.slug === brandId);
+          if (target) target.profile = { ...(target.profile || {}), ...profilePayload, configured: true };
+        }, 'Brand profile saved (strictly isolated)');
+      }
+      await gatewayFetch(`/api/v1/brands/${encodeURIComponent(brandId)}/profile`, { method: 'PUT', body: JSON.stringify(profilePayload) });
+      closeModal();
+      await refreshAll(true);
+      toast('Brand intelligence profile saved.');
+      return;
+    }
+
+    if (form.id === 'strategyGeneratorForm') {
+      const payload = {
+        brand_id: obj.brand_id,
+        campaign_id: obj.campaign_id || null,
+        horizon: obj.horizon || 'monthly',
+        objective: obj.objective || 'awareness',
+        focus_topic: String(obj.focus_topic || '').trim() || null
+      };
+      if (isDemo()) {
+        state.activeStrategy = buildDemoStrategy(payload);
+        render();
+        toast(`Generated ${payload.horizon} strategy for ${state.activeStrategy.brand_name}.`);
+        return;
+      }
+      const resolvedBrandId = await ensureLiveWorkspaceBrandId(payload.brand_id);
+      if (resolvedBrandId) {
+        payload.brand_id = resolvedBrandId;
+        state.intelBrand = resolvedBrandId;
+      }
+      state.activeStrategy = await gatewayFetch('/api/v1/intelligence/strategy', { method: 'POST', body: JSON.stringify(payload) });
+      render();
+      toast(`Generated ${payload.horizon} strategy via Intelligence Engine.`);
+      return;
+    }
+
+    if (form.id === 'creativeBriefForm') {
+      const facts = String(obj.verified_facts || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+      const payload = {
+        brand_id: obj.brand_id,
+        campaign_id: obj.campaign_id || null,
+        format_type: obj.format_type || 'reel',
+        topic: String(obj.topic || '').trim(),
+        caption_style: obj.caption_style || state.selectedCaptionStyle || 'educational',
+        language: obj.language || null,
+        verified_facts: facts
+      };
+      state.intelBrand = payload.brand_id;
+      state.briefFormat = payload.format_type;
+      state.briefLanguage = obj.language || '';
+      if (isDemo()) {
+        state.activeBrief = buildDemoBrief(payload);
+        state.activeCaptions = buildDemoCaptions(payload);
+        render();
+        toast('Creative brief & 7 caption styles generated (draft only).');
+        return;
+      }
+      const resolvedBrandId = await ensureLiveWorkspaceBrandId(payload.brand_id);
+      if (resolvedBrandId) {
+        payload.brand_id = resolvedBrandId;
+        state.intelBrand = resolvedBrandId;
+      }
+      const [briefRes, capRes] = await Promise.all([
+        gatewayFetch('/api/v1/intelligence/brief', { method: 'POST', body: JSON.stringify(payload) }),
+        gatewayFetch('/api/v1/intelligence/captions', { method: 'POST', body: JSON.stringify(payload) })
+      ]);
+      state.activeBrief = briefRes;
+      state.activeCaptions = capRes;
+      render();
+      toast('Creative brief & 7 caption styles ready to review and save as draft.');
+      return;
+    }
+
     if (form.id === 'campaignForm') {
       const brands = fd.getAll('brands');
       if (!brands.length) throw new Error('Select at least one brand');
@@ -4584,20 +6735,37 @@ async function handleForm(form) {
       const id = form.dataset?.id;
       const c = state.content.find(c => c.id === id);
       if (!c || c.status !== 'draft') throw new Error('Only drafts are editable');
+      const tagsRaw = String(obj.hashtags || '').trim();
+      const hashtags = tagsRaw ? tagsRaw.split(/[\s,]+/).filter(Boolean).map(t => t.startsWith('#') ? t : `#${t}`) : c.hashtags;
+      const updatedBrief = c.creative_brief ? {
+        ...c.creative_brief,
+        concept: obj.brief_concept !== undefined ? String(obj.brief_concept).trim() : c.creative_brief.concept,
+        hook: obj.brief_hook !== undefined ? String(obj.brief_hook).trim() : c.creative_brief.hook,
+        visual_direction: obj.brief_visual_direction !== undefined ? String(obj.brief_visual_direction).trim() : c.creative_brief.visual_direction,
+        cta: obj.brief_cta !== undefined ? String(obj.brief_cta).trim() : c.creative_brief.cta,
+        caption: String(obj.caption).trim(),
+        hashtags
+      } : undefined;
       const patch = {
         caption: String(obj.caption).trim(),
-        alt_text: String(obj.alt_text || '').trim() || null
+        hashtags,
+        alt_text: String(obj.alt_text || '').trim() || null,
+        ...(updatedBrief ? { creative_brief: updatedBrief } : {})
       };
 
       if (isDemo()) {
         return mutateDemo(d => {
-          Object.assign(d.content.find(c => c.id === id), patch);
-        }, 'Draft caption updated');
+          const item = d.content.find(c => c.id === id);
+          if (item) {
+            Object.assign(item, patch);
+            item.current_version = (item.current_version || 1) + 1;
+          }
+        }, 'New draft version saved');
       }
       await sendJSON(`/v1/content/${encodeURIComponent(id)}`, patch, 'PATCH');
       closeModal();
       await refreshAll(true);
-      toast('Draft updated successfully.');
+      toast('New draft version saved (prior approval cleared).');
       return;
     }
 
@@ -4695,6 +6863,160 @@ async function handleForm(form) {
       toast('Image uploaded as an unapproved draft.');
       return;
     }
+
+    if (form.id === 'createWorkspaceForm') {
+      const payload = { name: String(obj.name || '').trim(), kind: obj.kind || 'standard', client_name: String(obj.client_name || '').trim() || null };
+      if (isDemo()) {
+        const wid = rid('wks');
+        mutateDemo(d => {
+          d.workspaces = d.workspaces || [];
+          d.workspaces.push({ id: wid, name: payload.name, slug: wid, kind: payload.kind, client_name: payload.client_name, plan_tier: payload.kind === 'client' ? 'AGENCY' : 'STARTER', subscription_status: 'active', your_role: 'OWNER', brand_access_mode: 'all' });
+        }, 'Workspace created');
+        return;
+      }
+      const created = await gatewayFetch('/api/v1/workspaces', { method: 'POST', body: JSON.stringify(payload) });
+      if (created?.id) {
+        state.workspaceId = created.id;
+        if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
+      }
+      await refreshAll(true);
+      toast('Isolated workspace created.');
+      return;
+    }
+
+    if (form.id === 'inviteMemberForm') {
+      const allowedBrandIds = fd.getAll('allowed_brand_ids');
+      const payload = { email: String(obj.email || '').trim(), role: obj.role || 'EDITOR', allowed_brand_ids: allowedBrandIds };
+      if (isDemo()) {
+        return mutateDemo(d => {
+          d.membersData = d.membersData || { members: [], invitations: [] };
+          d.membersData.invitations.unshift({ id: rid('inv'), email: payload.email, role: payload.role, status: 'pending', expires_at: dt(7) });
+        }, 'Team invitation recorded');
+      }
+      state.lastCreatedInvite = await gatewayFetch('/api/v1/workspaces/invitations', { method: 'POST', body: JSON.stringify(payload) });
+      await refreshAll(true);
+      toast('Workspace invitation generated.');
+      return;
+    }
+
+    if (form.id === 'acceptInviteForm') {
+      const token = String(obj.invite_token || '').trim();
+      if (isDemo()) {
+        toast('Demo mode simulates accepted invitations.');
+        return;
+      }
+      const res = await gatewayFetch('/api/v1/workspaces/invitations/accept', { method: 'POST', body: JSON.stringify({ invite_token: token }) });
+      if (res?.workspace_id) {
+        state.workspaceId = res.workspace_id;
+        if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
+      }
+      await refreshAll(true);
+      toast('Joined workspace cleanly.');
+      return;
+    }
+
+    if (form.id === 'memberPermsForm') {
+      const uid = form.dataset?.userId;
+      const mode = obj.brand_access_mode || 'all';
+      const brandPerms = (state.brands || []).map(b => ({
+        brand_id: b.id,
+        can_view: !!fd.get(`bp_${b.id}_view`),
+        can_edit: !!fd.get(`bp_${b.id}_edit`),
+        can_approve: !!fd.get(`bp_${b.id}_approve`),
+        can_publish: !!fd.get(`bp_${b.id}_publish`)
+      })).filter(bp => bp.can_view || bp.can_edit || bp.can_approve || bp.can_publish);
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const m = (d.membersData?.members || []).find(x => x.user_id === uid);
+          if (m) {
+            m.role = obj.role;
+            m.brand_access_mode = mode;
+            m.brand_permissions = brandPerms;
+          }
+        }, 'Member permissions updated');
+      }
+      await gatewayFetch(`/api/v1/workspaces/members/${encodeURIComponent(uid)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ role: obj.role, brand_access_mode: mode, brand_permissions: brandPerms })
+      });
+      closeModal();
+      await refreshAll(true);
+      toast('Updated member role & per-brand ACLs.');
+      return;
+    }
+
+    if (form.id === 'createReviewLinkForm') {
+      const cids = fd.getAll('content_ids');
+      const payload = {
+        title: String(obj.title || 'Client Review').trim(),
+        brand_id: obj.brand_id || null,
+        content_ids: cids,
+        allow_decision: !!fd.get('allow_decision'),
+        expires_hours: Number(obj.expires_hours || 168)
+      };
+      if (isDemo()) {
+        return mutateDemo(d => {
+          d.reviewLinks = d.reviewLinks || [];
+          d.reviewLinks.unshift({ id: rid('rev'), ...payload, revoked: false, expires_at: dt(7) });
+        }, 'Client review link created');
+      }
+      state.lastCreatedReviewLink = await gatewayFetch('/api/v1/agency/review-links', { method: 'POST', body: JSON.stringify(payload) });
+      await refreshAll(true);
+      toast('Tokenized client review link generated.');
+      return;
+    }
+
+    if (form.id === 'notifPrefsForm') {
+      const events = {};
+      SAAS_NOTIFICATION_EVENTS.forEach(([evKey]) => {
+        const enabled = !!fd.get(`ev_${evKey}`);
+        events[evKey] = { in_app: enabled, email: enabled };
+      });
+      const payload = {
+        in_app_enabled: !!fd.get('in_app_enabled'),
+        email_enabled: !!fd.get('email_enabled'),
+        email_address: String(obj.email_address || '').trim() || null,
+        events
+      };
+      if (isDemo()) {
+        return mutateDemo(d => { d.notificationPrefs = { ...(d.notificationPrefs || {}), ...payload }; }, 'Notification preferences saved');
+      }
+      state.notificationPrefs = await gatewayFetch('/api/v1/notifications/preferences', { method: 'PUT', body: JSON.stringify(payload) });
+      closeModal();
+      toast('Notification preferences updated.');
+      return;
+    }
+
+    if (form.id === 'privacySettingsForm') {
+      const payload = {
+        retention_days: Math.max(30, Number(obj.retention_days || 365)),
+        allow_client_review_links: !!fd.get('allow_client_review_links'),
+        redact_emails_in_exports: !!fd.get('redact_emails_in_exports')
+      };
+      if (isDemo()) {
+        state.privacySettings = payload;
+        render();
+        toast('Privacy controls saved (preview mode)');
+        return;
+      }
+      state.privacySettings = await gatewayFetch('/api/v1/privacy/settings', { method: 'PUT', body: JSON.stringify(payload) });
+      toast('Privacy policy saved.');
+      return;
+    }
+
+    if (form.id === 'deleteAccountForm') {
+      if (isDemo()) {
+        toast('Preview mode has no permanent account to delete.', 'error');
+        return;
+      }
+      await gatewayFetch('/api/v1/account', {
+        method: 'DELETE',
+        body: JSON.stringify({ confirm_phrase: String(obj.confirm_phrase || ''), password: String(obj.password || '') })
+      });
+      closeModal();
+      toast('Account deleted permanently.');
+      return logout();
+    }
   } catch (ex) {
     toast(ex.message, 'error');
   } finally {
@@ -4711,6 +7033,13 @@ async function logout() {
     await gatewayFetch('/api/logout', { method: 'POST' });
   } catch {}
   state.csrf = '';
+  state.workspaceId = '';
+  state.role = 'VIEWER';
+  state.brands = [];
+  state.workspaces = [];
+  if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+    window.__yujSyncAuth('', env.mode, false, '');
+  }
   $('loginOverlay')?.classList.remove('hidden');
 }
 
@@ -4776,6 +7105,19 @@ if (typeof document !== 'undefined') {
     if (ev.target.id === 'planStartDate') {
       state.plannerWeek = ev.target.value;
     }
+    if (ev.target.id === 'learningBrandSelect') {
+      state.learningBrand = ev.target.value;
+      if (isDemo()) {
+        state.learning = computeDemoLearning(state.learningBrand === 'all' ? null : state.learningBrand);
+        render();
+      } else {
+        const qs = state.learningBrand === 'all' ? '' : `?brand_id=${encodeURIComponent(state.learningBrand)}`;
+        gatewayFetch('/api/v1/intelligence/learning' + qs).then(data => {
+          state.learning = data;
+          render();
+        }).catch(err => toast(err.message, 'error'));
+      }
+    }
   });
 
   document.addEventListener('input', ev => {
@@ -4818,6 +7160,19 @@ if (typeof document !== 'undefined') {
   $('commandPaletteTrigger')?.addEventListener('click', openCommandPalette);
 
   document.addEventListener('keydown', ev => {
+    const tab = ev.target?.closest?.('[role="tab"]');
+    if (tab && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
+      const list = tab.closest('[role="tablist"]');
+      const tabs = list ? Array.from(list.querySelectorAll('[role="tab"]')) : [];
+      const idx = tabs.indexOf(tab);
+      if (idx !== -1 && tabs.length) {
+        ev.preventDefault();
+        const next = tabs[(idx + (ev.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length];
+        next.focus();
+        next.click();
+        return;
+      }
+    }
     if (ev.key === 'Escape') {
       if ($('commandPaletteOverlay')?.classList.contains('open')) {
         closeCommandPalette();
@@ -4909,6 +7264,11 @@ if (typeof document !== 'undefined') {
         body: JSON.stringify({ password })
       });
       state.csrf = reply.csrf || '';
+      state.workspaceId = reply.workspace_id || '';
+      state.role = reply.role || state.role;
+      if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+        window.__yujSyncAuth(state.csrf, env.mode, true, state.workspaceId);
+      }
       $('loginOverlay')?.classList.add('hidden');
       ev.target.reset();
       await refreshAll();
@@ -4925,6 +7285,9 @@ if (typeof document !== 'undefined') {
   });
 
   $('logoutBtn')?.addEventListener('click', logout);
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('yuj:refresh', () => refreshAll(true));
+  }
 
   boot();
 }
@@ -4944,6 +7307,7 @@ if (typeof globalThis !== 'undefined') {
     renderCalendar,
     renderAnalytics,
     renderOperations,
+    renderSaaS,
     renderSettings
   };
   globalThis.testAPI = {

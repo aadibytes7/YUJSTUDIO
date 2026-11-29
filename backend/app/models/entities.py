@@ -1,0 +1,632 @@
+"""Multi-tenant SQLAlchemy 2.0 ORM models for YUJ STUDIO V2.0."""
+from __future__ import annotations
+
+import secrets
+from datetime import datetime
+from typing import Optional
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
+from sqlalchemy.orm import Mapped, mapped_column
+
+from app.db.base import Base, utcnow
+
+
+def _id(prefix: str) -> str:
+    return f"{prefix}_{secrets.token_hex(8)}"
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("usr"))
+    email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
+    password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
+    full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Operator")
+    role: Mapped[str] = mapped_column(String(32), nullable=False, default="admin")  # admin|reviewer|editor|viewer
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Kolkata")
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ses"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True, index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    csrf_token: Mapped[str] = mapped_column(String(128), nullable=False)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Brand(Base):
+    __tablename__ = "brands"
+    __table_args__ = (
+        UniqueConstraint("user_id", "slug", name="uq_brands_user_slug"),
+        Index("ix_brands_user_id", "user_id"),
+        Index("ix_brands_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("brd"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    slug: Mapped[str] = mapped_column(String(80), nullable=False)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    client_label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    approval_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Kolkata")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class InstagramAccount(Base):
+    __tablename__ = "instagram_accounts"
+    __table_args__ = (
+        UniqueConstraint("user_id", "ig_user_id", name="uq_ig_accounts_user_ig_id"),
+        Index("ix_ig_accounts_user_brand", "user_id", "brand_id"),
+        Index("ix_ig_accounts_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("acc"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    platform: Mapped[str] = mapped_column(String(32), nullable=False, default="instagram")
+    ig_user_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    username: Mapped[str] = mapped_column(String(120), nullable=False)
+    display_name: Mapped[str] = mapped_column(String(180), nullable=False, default="")
+    account_type: Mapped[str] = mapped_column(String(48), nullable=False)  # Business | Media_Creator | Personal
+    profile_picture_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    encrypted_access_token: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    token_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_refreshed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    scopes: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    eligible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(48), nullable=False, default="pending")  # connected|unsupported_personal|reauth_required|revoked|disconnected
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class OAuthState(Base):
+    __tablename__ = "oauth_states"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ost"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    state_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    binding_hash: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    redirect_uri: Mapped[str] = mapped_column(Text, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    consumed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class EditorialPlan(Base):
+    __tablename__ = "editorial_plans"
+    __table_args__ = (
+        Index("ix_editorial_plans_user_id", "user_id"),
+        Index("ix_editorial_plans_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("pln"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    start_date: Mapped[str] = mapped_column(String(32), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="Asia/Kolkata")
+    slots_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class MediaAsset(Base):
+    __tablename__ = "media_assets"
+    __table_args__ = (
+        UniqueConstraint("user_id", "object_key", name="uq_media_user_object_key"),
+        Index("ix_media_user_brand", "user_id", "brand_id"),
+        Index("ix_media_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("med"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    storage_provider: Mapped[str] = mapped_column(String(32), nullable=False, default="supabase")  # supabase | local
+    bucket: Mapped[str] = mapped_column(String(120), nullable=False, default="yuj-media-assets")
+    object_key: Mapped[str] = mapped_column(String(255), nullable=False)
+    stored_filename: Mapped[str] = mapped_column(String(128), nullable=False)
+    original_filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    mime_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    media_kind: Mapped[str] = mapped_column(String(16), nullable=False, default="image")  # image | video
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    sha256: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending_upload")  # pending_upload|ready|abandoned|deleted
+    public_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    url_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Campaign(Base):
+    __tablename__ = "campaigns"
+    __table_args__ = (
+        Index("ix_campaigns_user_id", "user_id"),
+        Index("ix_campaigns_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(80), primary_key=True, default=lambda: _id("camp"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    objective: Mapped[str] = mapped_column(String(64), nullable=False, default="awareness")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    brands_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    channels_json: Mapped[list] = mapped_column(JSON, nullable=False, default=lambda: ["instagram"])
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ContentItem(Base):
+    __tablename__ = "content"
+    __table_args__ = (
+        Index("ix_content_user_status", "user_id", "status"),
+        Index("ix_content_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("cnt"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    media_asset_id: Mapped[Optional[str]] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True)
+    carousel_asset_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    cover_asset_id: Mapped[Optional[str]] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True)
+    content_type: Mapped[str] = mapped_column(String(24), nullable=False, default="image")  # image|reel|carousel|story
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hashtags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    alt_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    language: Mapped[str] = mapped_column(String(16), nullable=False, default="en")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="DRAFT")
+    # Lifecycle: DRAFT|IN_REVIEW|APPROVED|SCHEDULED|PUBLISHING|PUBLISHED|REJECTED|FAILED|UNCERTAIN|CANCELLED
+    current_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    approved_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    approved_by_user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    approved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejection_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    creative_brief_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    intelligence_meta_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ContentVersion(Base):
+    __tablename__ = "content_versions"
+    __table_args__ = (
+        UniqueConstraint("content_id", "version_number", name="uq_content_version_number"),
+        Index("ix_content_versions_content_id", "content_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("cv"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.id", ondelete="CASCADE"), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    content_type: Mapped[str] = mapped_column(String(24), nullable=False)
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hashtags: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    alt_text: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    media_asset_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    carousel_asset_ids: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    cover_asset_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    creative_brief_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    intelligence_meta_json: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
+    created_by_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Approval(Base):
+    __tablename__ = "approvals"
+    __table_args__ = (Index("ix_approvals_content_id", "content_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("apr"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.id", ondelete="CASCADE"), nullable=False)
+    content_version_id: Mapped[str] = mapped_column(ForeignKey("content_versions.id", ondelete="CASCADE"), nullable=False)
+    version_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    decision: Mapped[str] = mapped_column(String(24), nullable=False)  # approved | rejected | invalidated
+    comment: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    actor_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class PublishJob(Base):
+    __tablename__ = "publish_jobs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_publish_jobs_user_idempotency"),
+        Index("ix_publish_jobs_due", "status", "scheduled_at"),
+        Index("ix_publish_jobs_user_id", "user_id"),
+        Index("ix_publish_jobs_workspace_id", "workspace_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("job"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    instagram_account_id: Mapped[str] = mapped_column(ForeignKey("instagram_accounts.id", ondelete="CASCADE"), nullable=False)
+    content_id: Mapped[str] = mapped_column(ForeignKey("content.id", ondelete="CASCADE"), nullable=False)
+    approved_content_version: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    scheduled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    timezone: Mapped[str] = mapped_column(String(64), nullable=False, default="UTC")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="SCHEDULED")
+    # SCHEDULED|PROCESSING|PUBLISHING|PUBLISHED|FAILED|UNCERTAIN|CANCELLED|DEAD_LETTER
+    ig_container_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    remote_media_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    permalink: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    max_retries: Mapped[int] = mapped_column(Integer, nullable=False, default=4)
+    next_retry_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    locked_by: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    last_error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    last_error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    published_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class PublishAttempt(Base):
+    __tablename__ = "publish_attempts"
+    __table_args__ = (Index("ix_publish_attempts_job_id", "publish_job_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("att"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    publish_job_id: Mapped[str] = mapped_column(ForeignKey("publish_jobs.id", ondelete="CASCADE"), nullable=False)
+    attempt_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    stage: Mapped[str] = mapped_column(String(32), nullable=False)  # container_create|polling|publish|reconcile
+    status: Mapped[str] = mapped_column(String(32), nullable=False)  # started|succeeded|failed|uncertain
+    ig_container_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    remote_media_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    http_status: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    error_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class InsightsSnapshot(Base):
+    __tablename__ = "insights_snapshots"
+    __table_args__ = (
+        Index("ix_insights_user_account_date", "user_id", "instagram_account_id", "metric_date"),
+        Index("ix_insights_remote_media", "user_id", "remote_media_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ins"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    instagram_account_id: Mapped[str] = mapped_column(ForeignKey("instagram_accounts.id", ondelete="CASCADE"), nullable=False)
+    content_id: Mapped[Optional[str]] = mapped_column(ForeignKey("content.id", ondelete="SET NULL"), nullable=True)
+    remote_media_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    scope: Mapped[str] = mapped_column(String(16), nullable=False)  # account | media
+    metric_date: Mapped[str] = mapped_column(String(16), nullable=False)  # YYYY-MM-DD
+    period: Mapped[str] = mapped_column(String(24), nullable=False, default="day")
+    metrics_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    metric_statuses_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    synced_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (
+        Index("ix_audit_logs_user_created", "user_id", "created_at"),
+        Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("aud"))
+    user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
+    actor_type: Mapped[str] = mapped_column(String(32), nullable=False, default="user")
+    action: Mapped[str] = mapped_column(String(120), nullable=False)
+    resource_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    resource_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class WebhookEvent(Base):
+    __tablename__ = "webhook_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("whk"))
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="meta")
+    event_key: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    object_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="received")  # received|processed|failed
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    processed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class DataDeletionRequest(Base):
+    __tablename__ = "data_deletion_requests"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("del"))
+    confirmation_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    ig_or_meta_user_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="completed")
+    details: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    completed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class BrandProfile(Base):
+    __tablename__ = "brand_profiles"
+    __table_args__ = (
+        UniqueConstraint("brand_id", name="uq_brand_profiles_brand_id"),
+        Index("ix_brand_profiles_user_brand", "user_id", "brand_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("brp"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), nullable=False)
+    identity_summary: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    target_audience: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    industry: Mapped[str] = mapped_column(String(120), nullable=False, default="")
+    brand_voice: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    tone_guidelines: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content_pillars_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    products_services_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    competitors_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    visual_identity: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    brand_colors_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    logo_asset_id: Mapped[Optional[str]] = mapped_column(ForeignKey("media_assets.id", ondelete="SET NULL"), nullable=True)
+    logo_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    content_restrictions: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    preferred_language: Mapped[str] = mapped_column(String(32), nullable=False, default="en")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class MarketingStrategy(Base):
+    __tablename__ = "marketing_strategies"
+    __table_args__ = (Index("ix_marketing_strategies_user_brand", "user_id", "brand_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("str"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    editorial_plan_id: Mapped[Optional[str]] = mapped_column(ForeignKey("editorial_plans.id", ondelete="SET NULL"), nullable=True)
+    horizon: Mapped[str] = mapped_column(String(24), nullable=False, default="monthly")  # monthly | weekly
+    title: Mapped[str] = mapped_column(String(240), nullable=False, default="")
+    start_date: Mapped[str] = mapped_column(String(32), nullable=False, default="")
+    objective: Mapped[str] = mapped_column(String(64), nullable=False, default="awareness")
+    pillars_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    themes_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    weekly_items_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    learning_context_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    generation_source: Mapped[str] = mapped_column(String(48), nullable=False, default="brand_intelligence_engine")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class CreativeBrief(Base):
+    __tablename__ = "creative_briefs"
+    __table_args__ = (Index("ix_creative_briefs_user_brand", "user_id", "brand_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("brf"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    content_id: Mapped[Optional[str]] = mapped_column(ForeignKey("content.id", ondelete="SET NULL"), nullable=True)
+    format_type: Mapped[str] = mapped_column(String(24), nullable=False, default="image")  # reel|image|carousel|story
+    topic: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    caption_style: Mapped[str] = mapped_column(String(32), nullable=False, default="educational")
+    language: Mapped[str] = mapped_column(String(32), nullable=False, default="en")
+    concept: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hook: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    visual_direction: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    scenes_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    on_screen_text_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    caption: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    hashtags_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    cta: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    cover_design_guidance: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    brand_consistency_notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    generation_source: Mapped[str] = mapped_column(String(48), nullable=False, default="brand_intelligence_engine")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ContentQualityScore(Base):
+    __tablename__ = "content_quality_scores"
+    __table_args__ = (Index("ix_content_quality_user_content", "user_id", "content_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("cqs"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    content_id: Mapped[Optional[str]] = mapped_column(ForeignKey("content.id", ondelete="CASCADE"), nullable=True)
+    version_number: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    overall_score: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    readiness_level: Mapped[str] = mapped_column(String(32), nullable=False, default="needs_refinement")
+    dimensions_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    suggestions_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    restrictions_triggered_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    evaluation_source: Mapped[str] = mapped_column(String(48), nullable=False, default="brand_intelligence_engine")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Workspace(Base):
+    __tablename__ = "workspaces"
+    __table_args__ = (Index("ix_workspaces_owner", "owner_user_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("wks"))
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    slug: Mapped[str] = mapped_column(String(96), unique=True, nullable=False, index=True)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="standard")  # standard|agency|client
+    client_name: Mapped[Optional[str]] = mapped_column(String(160), nullable=True)
+    owner_user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    billing_email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    plan_tier: Mapped[str] = mapped_column(String(24), nullable=False, default="STARTER")  # STARTER|PRO|AGENCY|ENTERPRISE
+    subscription_status: Mapped[str] = mapped_column(String(32), nullable=False, default="active_free")  # active_free|trialing|active|past_due|canceled|unpaid
+    stripe_customer_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    stripe_subscription_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
+    billing_period_end: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    billing_limits_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    privacy_settings_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", name="uq_workspace_member_user"),
+        Index("ix_workspace_members_user", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("wmb"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    role: Mapped[str] = mapped_column(String(24), nullable=False, default="VIEWER")  # OWNER|ADMIN|EDITOR|APPROVER|VIEWER
+    brand_access_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="all")  # all|restricted
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active")  # active|removed
+    invited_by_user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class WorkspaceInvitation(Base):
+    __tablename__ = "workspace_invitations"
+    __table_args__ = (Index("ix_workspace_invitations_wks", "workspace_id", "email"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("inv"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(24), nullable=False, default="EDITOR")
+    allowed_brand_ids_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    invited_by_user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending")  # pending|accepted|revoked|expired
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    accepted_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class BrandPermission(Base):
+    __tablename__ = "brand_permissions"
+    __table_args__ = (
+        UniqueConstraint("workspace_id", "user_id", "brand_id", name="uq_brand_permission_member"),
+        Index("ix_brand_permissions_lookup", "workspace_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("bpm"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    brand_id: Mapped[str] = mapped_column(ForeignKey("brands.id", ondelete="CASCADE"), nullable=False)
+    can_view: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    can_edit: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    can_approve: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    can_publish: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ClientReviewLink(Base):
+    __tablename__ = "client_review_links"
+    __table_args__ = (Index("ix_client_review_links_wks", "workspace_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("crl"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    created_by_user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    content_ids_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    allow_decision: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_accessed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Notification(Base):
+    __tablename__ = "notifications"
+    __table_args__ = (Index("ix_notifications_wks_user", "workspace_id", "user_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ntf"))
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(16), nullable=False, default="info")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    message: Mapped[str] = mapped_column(Text, nullable=False)
+    resource_type: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    resource_id: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    read_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    email_status: Mapped[str] = mapped_column(String(24), nullable=False, default="skipped")  # skipped|sent|failed|unconfigured
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class NotificationPreference(Base):
+    __tablename__ = "notification_preferences"
+    __table_args__ = (UniqueConstraint("workspace_id", "user_id", name="uq_notif_pref_wks_user"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("npf"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    in_app_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    email_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_address: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    events_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class UsageRecord(Base):
+    __tablename__ = "usage_records"
+    __table_args__ = (Index("ix_usage_records_wks_metric", "workspace_id", "metric", "period_month"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("usg"))
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    metric: Mapped[str] = mapped_column(String(64), nullable=False)  # ai_generations|scheduled_posts|media_bytes|exports
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    period_month: Mapped[str] = mapped_column(String(7), nullable=False)  # YYYY-MM
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class BillingEvent(Base):
+    __tablename__ = "billing_events"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("blv"))
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="SET NULL"), nullable=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False, default="stripe")
+    provider_event_id: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    event_type: Mapped[str] = mapped_column(String(128), nullable=False)
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="processed")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

@@ -1,124 +1,28 @@
-# YUJ Studio — Database Schema Specification
+# YUJ STUDIO V2.0 — Database Schema
 
-## 1. Relational Entity Overview
+## 1. Persistence Engine & Migrations
+- **Database:** PostgreSQL 16 (compatible with Supabase PostgreSQL; SQLite supported for local development and isolated unit tests).
+- **ORM & Migrations:** SQLAlchemy 2.0 (`backend/app/models/entities.py`) and Alembic (`backend/alembic/versions/0001_initial_v2_schema.py`).
+- **Row-Level Security (RLS):** On PostgreSQL, `0001_initial_v2_schema.py` enables RLS policies (`tenant_isolation_<table>`) scoped to `app.current_user_id` on all tenant-owned tables, alongside backend repository enforcement (`get_owned`, `list_owned`).
 
-YUJ Studio stores operational state in SQLite datastores configured with Write-Ahead Logging (`WAL`) for high-concurrency read operations. The primary database is divided into **Social Studio Storage (`social.db`)** and **Renderer Cache (`renderer.db`)**.
+## 2. Core Tables
+1. `users`: `id`, `email` (unique), `password_hash` (scrypt), `full_name`, `role`, `timezone`, `is_active`, UTC timestamps.
+2. `user_sessions`: `id`, `user_id` (FK), `token_hash` (unique), `csrf_token`, `ip_address`, `user_agent`, `expires_at`, `revoked_at`.
+3. `brands`: `id`, `user_id` (FK), `slug` (unique per user), `name`, `description`, `approval_required`, `timezone`.
+4. `instagram_accounts`: `id`, `user_id` (FK), `brand_id` (FK), `ig_user_id` (unique per user), `username`, `display_name`, `account_type`, `encrypted_access_token`, `token_expires_at`, `last_refreshed_at`, `scopes` (JSON), `eligible`, `status`, `last_error`.
+5. `oauth_states`: `id`, `user_id` (FK), `brand_id`, `state_hash` (unique), `redirect_uri`, `expires_at`, `consumed_at`.
+6. `media_assets`: `id`, `user_id` (FK), `brand_id`, `storage_provider`, `bucket`, `object_key` (unique per user), `stored_filename`, `original_filename`, `mime_type`, `media_kind`, `size_bytes`, `width`, `height`, `duration_seconds`, `sha256`, `status`, `public_url`, `url_expires_at`.
+7. `campaigns`: `id`, `user_id` (FK), `brand_id`, `name`, `objective`, `status`, `brands_json`, `channels_json`, `version`.
+8. `content`: `id`, `user_id` (FK), `brand_id`, `campaign_id`, `media_asset_id`, `carousel_asset_ids`, `cover_asset_id`, `content_type`, `caption`, `hashtags`, `alt_text`, `language`, `status`, `current_version`, `approved_version`, `approved_by_user_id`, `approved_at`, `rejection_reason`.
+9. `content_versions`: immutable snapshots (`content_id`, `version_number` unique pair).
+10. `approvals`: immutable audit trail (`content_id`, `content_version_id`, `version_number`, `decision`, `comment`, `actor_user_id`).
+11. `publish_jobs`: `id`, `user_id`, `brand_id`, `instagram_account_id`, `content_id`, `approved_content_version`, `idempotency_key` (unique per user), `scheduled_at` (UTC), `timezone`, `status`, `ig_container_id`, `remote_media_id`, `permalink`, `retry_count`, `max_retries`, `next_retry_at`, `locked_at`, `locked_by`, `last_error_code`, `last_error_message`, `published_at`.
+12. `publish_attempts`: per-attempt execution trace (`publish_job_id`, `attempt_number`, `stage`, `status`, `ig_container_id`, `remote_media_id`, `error_code`, `error_message`).
+13. `insights_snapshots`: historical `account` and `media` insights (`metrics_json`, `metric_statuses_json`, `metric_date`, `synced_at`).
+14. `audit_logs`: security and workflow audit trail.
+15. `webhook_events`: idempotent Meta webhook log (`event_key` unique).
+16. `data_deletion_requests`: Meta Data Deletion Callback tracking (`confirmation_code` unique).
 
-```mermaid
-erDiagram
-    CAMPAIGN ||--o{ PLAN : contains
-    CAMPAIGN ||--o{ CONTENT : produces
-    PLAN ||--o{ PLAN_SLOT : schedules
-    PLAN_SLOT ||--o| CONTENT : targets
-    CONTENT ||--o{ JOB : dispatches
-    ACCOUNT ||--o{ JOB : publishes_to
-
-    CAMPAIGN {
-        string id PK
-        string name
-        string objective
-        string status
-        json brands
-        string created_by
-        int version
-        datetime created_at
-    }
-
-    PLAN {
-        string id PK
-        string campaign_id FK
-        string brand
-        string week_start
-        datetime created_at
-    }
-
-    PLAN_SLOT {
-        string id PK
-        string plan_id FK
-        string platform
-        string format
-        string topic_angle
-        string status
-    }
-
-    CONTENT {
-        string id PK
-        string campaign_id FK
-        string brand
-        string caption
-        string media_id
-        string status
-        string content_type
-        json channels
-        datetime created_at
-    }
-
-    ACCOUNT {
-        string id PK
-        string brand
-        string platform
-        string label
-        boolean ready
-        datetime linked_at
-    }
-
-    JOB {
-        string id PK
-        string content_id FK
-        string account_id FK
-        string platform
-        string status
-        datetime run_at
-        string remote_post_id
-        datetime published_at
-    }
-```
-
----
-
-## 2. Table Definitions & Fields
-
-### `campaigns`
-Stores strategic marketing initiatives.
-- `id` (VARCHAR PK): Unique identifier (e.g. `life-education-oct`).
-- `name` (VARCHAR): Campaign title.
-- `objective` (VARCHAR): Strategic target (`awareness`, `sales`, `trust`, `leads`).
-- `status` (VARCHAR): State machine (`draft`, `active`, `paused`, `archived`).
-- `brands` (JSON TEXT): Array of associated brand keys.
-- `created_at` (DATETIME): Inception timestamp.
-
-### `plans` & `plan_slots`
-Organizes editorial weekly schedules.
-- `id` (VARCHAR PK): Weekly plan ID.
-- `campaign_id` (VARCHAR FK): Associated campaign.
-- `week_start` (DATE): Monday start date of editorial cycle.
-- `topic_angle` (TEXT): High-level thematic brief for the slot.
-- `platform` (VARCHAR): Channel target (`instagram`, `facebook`, `linkedin`).
-- `format` (VARCHAR): Content type (`image`, `carousel`, `reel`, `story`).
-
-### `content` (Drafts & Creatives)
-Core entity subject to the mandatory human approval gate.
-- `id` (VARCHAR PK): Content ID.
-- `caption` (TEXT): Social post body text and copy.
-- `media_id` (VARCHAR): Key referencing rendered visual composition.
-- `status` (VARCHAR): Content lifecycle (`draft`, `review_ready`, `approved`, `rejected`, `published`).
-- `brand` (VARCHAR): Brand identity key.
-- `language` (VARCHAR): Copy language code (e.g. `en`, `hi`).
-
-### `jobs` (Publishing Dispatches)
-Represents queued and completed social dispatches.
-- `id` (VARCHAR PK): Job identifier.
-- `content_id` (VARCHAR FK): Link to approved content.
-- `account_id` (VARCHAR FK): Social account target.
-- `status` (VARCHAR): Queue status (`scheduled`, `held`, `published`, `failed`).
-- `run_at` (DATETIME): Scheduled execution timestamp in ISO-8601 UTC.
-- `remote_post_id` (VARCHAR): Platform receipt returned by Meta Graph or LinkedIn API.
-- `published_at` (DATETIME): Verified timestamp of successful publication.
-
----
-
-## 3. Data Integrity & Invariants
-
-1. **Foreign Key Constraints**: All jobs must link to approved content records.
-2. **Approval Verification**: A job cannot transition to `scheduled` unless `content.status == 'approved'`.
-3. **Receipt Immutability**: Once `remote_post_id` is populated, the job record is finalized and cannot be overwritten.
+## 3. Backup & Recovery Strategy
+- **PostgreSQL:** Enable automated daily `pg_dump` / Supabase Point-in-Time Recovery (PITR) and retain WAL archives.
+- **Encryption Keys:** Back up `TOKEN_ENCRYPTION_KEYS` in a secure secret manager (AWS Secrets Manager / Vault / Render Secret Files) separately from DB backups.
