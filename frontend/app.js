@@ -991,10 +991,6 @@ async function gatewayFetch(path, options = {}) {
       state.workspaceId = '';
       if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId('');
     }
-    if (res.status === 402 && body?.detail && typeof body.detail === 'object' && body.detail.upgrade_required) {
-      if (typeof showUpgradePromptModal === 'function') showUpgradePromptModal(body.detail);
-      throw new Error(body.detail.message || 'Workspace plan quota exceeded.');
-    }
     let message = body?.detail?.message || body?.detail || body?.error || body?.message || `Request failed (${res.status})`;
     if (typeof message !== 'string') message = JSON.stringify(message);
     throw new Error(message);
@@ -1137,14 +1133,8 @@ async function refreshAll(quiet = false) {
           learningData,
           strategiesList,
           wksList,
-          plansRes,
-          entRes,
-          membersRes,
           notifRes,
           prefRes,
-          revLinksRes,
-          agencyRepRes,
-          sharedCalRes,
           privRes,
           monRes,
         ] = await Promise.allSettled([
@@ -1152,14 +1142,8 @@ async function refreshAll(quiet = false) {
           gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')),
           gatewayFetch('/api/v1/intelligence/strategies'),
           gatewayFetch('/api/v1/workspaces'),
-          gatewayFetch('/api/v1/billing/plans'),
-          gatewayFetch('/api/v1/billing/entitlements'),
-          gatewayFetch('/api/v1/workspaces/members'),
           gatewayFetch('/api/v1/notifications'),
           gatewayFetch('/api/v1/notifications/preferences'),
-          gatewayFetch('/api/v1/agency/review-links'),
-          gatewayFetch('/api/v1/agency/report'),
-          gatewayFetch('/api/v1/agency/shared-calendar'),
           gatewayFetch('/api/v1/privacy/settings'),
           gatewayFetch('/api/v1/admin/monitoring'),
         ]);
@@ -1173,17 +1157,11 @@ async function refreshAll(quiet = false) {
           if (activeWks?.your_role) state.role = activeWks.your_role;
           if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
         }
-        if (plansRes.status === 'fulfilled' && plansRes.value) state.plansData = plansRes.value;
-        if (entRes.status === 'fulfilled' && entRes.value) state.entitlements = entRes.value;
-        if (membersRes.status === 'fulfilled' && membersRes.value) state.membersData = membersRes.value;
         if (notifRes.status === 'fulfilled' && notifRes.value) {
           state.notifications = notifRes.value.notifications || [];
           state.notificationUnreadCount = notifRes.value.unread_count || 0;
         }
         if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
-        if (revLinksRes.status === 'fulfilled' && Array.isArray(revLinksRes.value)) state.reviewLinks = revLinksRes.value;
-        if (agencyRepRes.status === 'fulfilled' && agencyRepRes.value) state.agencyReport = agencyRepRes.value;
-        if (sharedCalRes.status === 'fulfilled' && sharedCalRes.value) state.sharedCalendar = sharedCalRes.value.items || [];
         if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
         if (monRes.status === 'fulfilled' && monRes.value) {
           state.auditData = {
@@ -1840,7 +1818,6 @@ function render() {
     calendar: renderCalendar,
     analytics: renderAnalytics,
     operations: renderOperations,
-    saas: renderSaaS,
     settings: renderSettings
   };
   
@@ -1853,9 +1830,10 @@ function render() {
     calendar: 'Publishing Calendar',
     analytics: 'Performance',
     operations: 'Pipeline Health',
-    saas: 'Team, Billing & Agency',
     settings: 'Connections & Settings'
   };
+
+  if (!pages[state.page]) state.page = 'overview';
 
   const breadcrumb = $('breadcrumbCurrent');
   if (breadcrumb) breadcrumb.textContent = names[state.page] || 'Command Center';
@@ -1863,16 +1841,8 @@ function render() {
   const revCount = $('sidebarReviewCount');
   if (revCount) revCount.textContent = state.content.filter(c => c.status === 'draft').length;
 
-  const activeWks = (state.workspaces || []).find(w => w.id === state.workspaceId) || (state.workspaces || [])[0];
-  const wksNameEl = $('workspaceSwitchName');
-  const wksMetaEl = $('workspaceSwitchMeta');
-  const wksGlyphEl = $('workspaceSwitchGlyph');
-  if (wksNameEl && activeWks) wksNameEl.textContent = activeWks.name;
-  if (wksMetaEl && activeWks) wksMetaEl.textContent = `${activeWks.plan_tier || 'STARTER'} · ${activeWks.your_role || state.role || 'OWNER'}`;
-  if (wksGlyphEl && activeWks) wksGlyphEl.textContent = String(activeWks.name || 'Y').trim().charAt(0).toUpperCase();
-
   const sideMode = $('sidebarMode');
-  if (sideMode) sideMode.textContent = isDemo() ? 'Preview Workspace' : `${activeWks?.name || 'Connected Workspace'}`;
+  if (sideMode) sideMode.textContent = isDemo() ? 'Preview Workspace' : 'Connected Studio';
 
   const banner = $('modeBanner');
   if (banner) {
@@ -4418,309 +4388,6 @@ function renderOperations() {
 }
 
 // --------------------------------------------------------------------------
-// 15B. SCREEN 8B: MULTI-TENANT SAAS WORKSPACES, TEAM RBAC, BILLING & AGENCY
-// --------------------------------------------------------------------------
-function renderSaaS() {
-  const tab = state.saasTab || 'workspaces';
-  const workspaces = state.workspaces || [];
-  const activeWks = workspaces.find(w => w.id === state.workspaceId) || workspaces[0];
-  const members = state.membersData?.members || [];
-  const invitations = state.membersData?.invitations || [];
-  const ent = state.entitlements || { plan_tier: activeWks?.plan_tier || 'STARTER', subscription_status: 'active_free', limits: {}, usage: {}, features: {} };
-  const plans = state.plansData?.plans || [];
-  const reviewLinks = state.reviewLinks || [];
-  const report = state.agencyReport || { totals: {}, workspaces: [] };
-
-  const tabsHtml = `
-    <div class="saas-tab-bar" role="tablist" aria-label="SaaS Management Sections">
-      ${[
-        ['workspaces', 'Workspaces & Portfolio', 'network'],
-        ['team', `Team & Brand ACLs (${members.length})`, 'users'],
-        ['billing', `Plans & Quotas (${ent.plan_tier})`, 'dollar'],
-        ['agency', `Agency Portals (${reviewLinks.length})`, 'link']
-      ].map(([id, label, ic]) => `
-        <button type="button" role="tab" aria-selected="${tab === id}" class="btn btn-sm ${tab === id ? 'btn-primary' : 'btn-subtle'}" data-action="saas-tab" data-tab="${id}">
-          ${icon(ic)} ${e(label)}
-        </button>
-      `).join('')}
-    </div>
-  `;
-
-  let bodyHtml = '';
-  if (tab === 'workspaces') {
-    bodyHtml = `
-      <div class="section-grid" style="display:grid; grid-template-columns:1.2fr 1fr; gap:24px;">
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Tenant Workspaces</h2>
-              <p>Strict workspace isolation across standard, agency, and client containers</p>
-            </div>
-          </div>
-          <div class="card-list">
-            ${workspaces.map(w => `
-              <div class="setting-row">
-                <div>
-                  <strong>${e(w.name)}</strong>
-                  <small>${e(String(w.kind || 'standard').toUpperCase())} ${w.client_name ? `· Client: ${e(w.client_name)}` : ''} · Plan: ${e(w.plan_tier)} · Your role: <b>${e(w.your_role || 'MEMBER')}</b></small>
-                </div>
-                <div style="display:flex; gap:8px; align-items:center;">
-                  ${w.id === state.workspaceId
-                    ? '<span class="tag good">Active</span>'
-                    : `<button type="button" class="btn btn-sm btn-subtle" data-action="switch-workspace" data-id="${e(w.id)}">Switch</button>`}
-                </div>
-              </div>
-            `).join('') || '<div class="muted">No workspaces loaded.</div>'}
-          </div>
-          ${(report.workspaces?.length) ? `
-            <div style="margin-top:20px;">
-              <h3 style="font-size:14px; margin:0 0 10px;">Agency Portfolio Reporting</h3>
-              <div class="table-wrap">
-                <table class="saas-audit-table">
-                  <thead><tr><th>Workspace</th><th>Kind</th><th>Brands</th><th>Scheduled</th><th>Published</th></tr></thead>
-                  <tbody>
-                    ${report.workspaces.map(r => `
-                      <tr>
-                        <td><b>${e(r.workspace_name)}</b></td>
-                        <td>${e(String(r.kind).toUpperCase())}</td>
-                        <td>${formatNumber(r.brands ?? r.brands_count)}</td>
-                        <td>${formatNumber(r.scheduled_jobs)}</td>
-                        <td>${formatNumber(r.published_posts)}</td>
-                      </tr>
-                    `).join('')}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ` : ''}
-        </section>
-
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Create Workspace</h2>
-              <p>Spin up an isolated standard, agency, or client-specific workspace</p>
-            </div>
-          </div>
-          <form id="createWorkspaceForm" class="form-stack">
-            <label class="form-label" for="wksName">Workspace Name <input id="wksName" name="name" required minlength="2" placeholder="e.g. Acme Client Workspace" /></label>
-            <label class="form-label" for="wksKind">Workspace Type
-              <select id="wksKind" name="kind" class="select">
-                <option value="standard">Standard Team Workspace</option>
-                <option value="agency">Agency Master Workspace</option>
-                <option value="client">Client Workspace (Requires AGENCY/ENTERPRISE)</option>
-              </select>
-            </label>
-            <label class="form-label" for="wksClientName">Client Organization Name (optional) <input id="wksClientName" name="client_name" placeholder="e.g. Acme Organics Pvt Ltd" /></label>
-            <button type="submit" class="btn btn-primary">${icon('plus')} Create Isolated Workspace</button>
-          </form>
-        </section>
-      </div>
-    `;
-  } else if (tab === 'team') {
-    bodyHtml = `
-      <div class="section-grid" style="display:grid; grid-template-columns:1.25fr 1fr; gap:24px;">
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Workspace Members &amp; Brand Permissions</h2>
-              <p>Enforced backend RBAC: OWNER, ADMIN, EDITOR, APPROVER, VIEWER + per-brand ACLs</p>
-            </div>
-          </div>
-          <div class="card-list">
-            ${members.map(m => `
-              <div class="setting-row" style="align-items:flex-start;">
-                <div>
-                  <strong>${e(m.full_name || m.email)}</strong>
-                  <small>${e(m.email)} · Access: <b>${e(m.brand_access_mode === 'restricted' ? `Restricted (${(m.brand_permissions || []).length} brand ACLs)` : 'All Workspace Brands')}</b></small>
-                </div>
-                <div style="display:flex; gap:8px; align-items:center;">
-                  <span class="tag good">${e(m.role)}</span>
-                  <button type="button" class="btn btn-sm btn-subtle" data-action="edit-member-perms" data-id="${e(m.user_id)}">Permissions</button>
-                </div>
-              </div>
-            `).join('') || '<div class="muted">No members returned.</div>'}
-          </div>
-          <div style="margin-top:20px;">
-            <h3 style="font-size:14px; margin:0 0 10px;">Pending Invitations (${invitations.filter(i => i.status === 'pending').length})</h3>
-            ${invitations.filter(i => i.status === 'pending').map(inv => `
-              <div class="setting-row">
-                <div><strong>${e(inv.email)}</strong><small>Invited as ${e(inv.role)} · Expires ${e(dateLabel(inv.expires_at))}</small></div>
-                <button type="button" class="btn btn-sm btn-danger" data-action="revoke-invite" data-id="${e(inv.id)}">Revoke</button>
-              </div>
-            `).join('') || '<div class="muted">No pending invitations.</div>'}
-            ${state.lastCreatedInvite?.invite_token ? `
-              <div class="notice info" style="margin-top:12px;">
-                ${icon('link')} Invite token created (share securely with teammate): <code>${e(state.lastCreatedInvite.invite_token)}</code>
-              </div>
-            ` : ''}
-          </div>
-        </section>
-
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Invite Team Member / Join Workspace</h2>
-              <p>Requires OWNER or ADMIN role; checks team seat quota</p>
-            </div>
-          </div>
-          <form id="inviteMemberForm" class="form-stack">
-            <label class="form-label" for="invEmail">Work Email <input id="invEmail" name="email" type="email" required placeholder="teammate@company.com" /></label>
-            <label class="form-label" for="invRole">Role
-              <select id="invRole" name="role" class="select">
-                <option value="EDITOR">EDITOR (Create/Edit/Schedule, cannot Approve)</option>
-                <option value="APPROVER">APPROVER (Approve/Reject only)</option>
-                <option value="ADMIN">ADMIN (Team, Brands &amp; Audit)</option>
-                <option value="VIEWER">VIEWER (Read-Only)</option>
-                <option value="OWNER">OWNER (Full Ownership)</option>
-              </select>
-            </label>
-            <div class="form-group">
-              <div class="form-label" style="margin-bottom:6px;">Optional Per-Brand Restriction (leave unchecked for all brands)</div>
-              ${(state.brands || []).map(b => `
-                <label class="checkbox-line"><input type="checkbox" name="allowed_brand_ids" value="${e(b.id)}" /><span>${e(b.name)}</span></label>
-              `).join('')}
-            </div>
-            <button type="submit" class="btn btn-primary">${icon('send')} Send Workspace Invite</button>
-          </form>
-          <hr style="border:0; border-top:1px solid var(--border-subtle); margin:18px 0;" />
-          <form id="acceptInviteForm" class="form-stack">
-            <label class="form-label" for="accInvToken">Accept Invite Token <input id="accInvToken" name="invite_token" required placeholder="inv_..." /></label>
-            <button type="submit" class="btn btn-subtle">Accept &amp; Join Workspace</button>
-          </form>
-        </section>
-      </div>
-    `;
-  } else if (tab === 'billing') {
-    const u = ent.usage || {};
-    const lim = ent.limits || {};
-    const meterRows = [
-      ['Brands', u.brands || 0, lim.brands || 1, 'brands'],
-      ['Connected Social Accounts', u.social_accounts || 0, lim.social_accounts || 1, 'accounts'],
-      ['Team Seats (Active + Invites)', u.team_members || 0, lim.team_members || 1, 'seats'],
-      ['Scheduled Posts (Month)', u.scheduled_posts_monthly || 0, lim.scheduled_posts_monthly || 1, 'posts'],
-      ['AI Generations (Month)', u.ai_generations_monthly || 0, lim.ai_generations_monthly || 1, 'runs'],
-      ['Media Storage', u.media_storage_mb || 0, lim.media_storage_mb || 1, 'MB'],
-    ];
-    bodyHtml = `
-      <section class="panel panel-pad" style="margin-bottom:24px;">
-        <div class="panel-head">
-          <div>
-            <h2>Current Plan: ${e(ent.plan_tier)} (${e(ent.subscription_status)})</h2>
-            <p>Real-time workspace entitlement meters · Analytics retention window: <b>${e(String(lim.analytics_history_days || 30))} days</b></p>
-          </div>
-          <span class="tag ${state.plansData?.stripe_configured ? 'good' : 'warn'}">${state.plansData?.stripe_configured ? 'Stripe Billing Active' : 'Stripe Unconfigured (Free/Webhook Only)'}</span>
-        </div>
-        <div class="intel-grid-2">
-          ${meterRows.map(([lbl, cur, cap, unit]) => {
-            const pct = Math.min(100, Math.round((Number(cur) / Math.max(1, Number(cap))) * 100));
-            return `
-              <div class="panel panel-pad" style="background:var(--bg-surface-elevated);">
-                <div style="display:flex; justify-content:space-between; font-size:13px;">
-                  <strong>${e(lbl)}</strong>
-                  <span>${e(String(cur))} / ${e(String(cap))} ${e(unit)} (${pct}%)</span>
-                </div>
-                <div class="saas-meter-track"><div class="saas-meter-fill ${pct >= 90 ? 'danger' : pct >= 70 ? 'warn' : ''}" style="width:${pct}%"></div></div>
-              </div>
-            `;
-          }).join('')}
-        </div>
-      </section>
-      <div class="saas-tier-grid">
-        ${plans.map(p => `
-          <article class="saas-tier-card ${p.tier === ent.plan_tier ? 'active-tier' : ''}">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <strong style="font-size:16px;">${e(p.display_name)}</strong>
-              <span class="tag ${p.tier === ent.plan_tier ? 'good' : ''}">$${e(String(p.monthly_price_usd))}/mo</span>
-            </div>
-            <small class="muted">${e(String(p.limits.brands))} brands · ${e(String(p.limits.social_accounts))} accounts · ${e(String(p.limits.team_members))} seats</small>
-            <small class="muted">${e(String(p.limits.scheduled_posts_monthly))} posts/mo · ${e(String(p.limits.ai_generations_monthly))} AI runs/mo</small>
-            <small class="muted">${e(String(p.limits.analytics_history_days))}d analytics · Agency: ${p.features.agency_features ? 'Yes' : 'No'} · Review Links: ${p.features.client_review_links ? 'Yes' : 'No'}</small>
-            ${p.tier === ent.plan_tier
-              ? '<span class="tag good" style="margin-top:auto;">Active Tier</span>'
-              : p.tier === 'STARTER'
-                ? '<span class="muted" style="margin-top:auto; font-size:12px;">Default Free Plan</span>'
-                : `<button type="button" class="btn btn-sm btn-primary" style="margin-top:auto;" data-action="checkout-tier" data-tier="${e(p.tier)}">Upgrade via Stripe Checkout</button>`}
-          </article>
-        `).join('')}
-      </div>
-    `;
-  } else {
-    bodyHtml = `
-      <div class="section-grid" style="display:grid; grid-template-columns:1.25fr 1fr; gap:24px;">
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Client Review Links &amp; Shared Agency Calendar</h2>
-              <p>Tokenized external review portals for client stakeholders without full workspace access</p>
-            </div>
-          </div>
-          ${state.lastCreatedReviewLink?.share_url ? `
-            <div class="notice info" style="margin-bottom:14px;">
-              ${icon('link')} Live Review Portal Link: <a href="${e(state.lastCreatedReviewLink.share_url)}" target="_blank" rel="noopener">${e(state.lastCreatedReviewLink.share_url)}</a>
-            </div>
-          ` : ''}
-          <div class="card-list">
-            ${reviewLinks.map(l => `
-              <div class="setting-row">
-                <div>
-                  <strong>${e(l.title)}</strong>
-                  <small>${(l.content_ids || []).length} items · Decisions: ${l.allow_decision ? 'Allowed' : 'Read-Only'} · Expires ${e(dateLabel(l.expires_at))}</small>
-                </div>
-                ${l.revoked ? '<span class="tag danger">Revoked</span>' : `<button type="button" class="btn btn-sm btn-danger" data-action="revoke-review-link" data-id="${e(l.id)}">Revoke</button>`}
-              </div>
-            `).join('') || '<div class="muted">No client review links created yet.</div>'}
-          </div>
-          <div style="margin-top:20px;">
-            <h3 style="font-size:14px; margin:0 0 10px;">Shared Workspace Calendar (${(state.sharedCalendar || []).length})</h3>
-            ${(state.sharedCalendar || []).slice(0, 6).map(j => `
-              <div class="setting-row"><span>${e(dateLabel(j.scheduled_at || j.run_at))} · ${e(brandName(j.brand_id || j.brand))}</span><span class="tag">${e(j.status)}</span></div>
-            `).join('') || '<div class="muted">No upcoming shared schedule items.</div>'}
-          </div>
-        </section>
-
-        <section class="panel panel-pad">
-          <div class="panel-head">
-            <div>
-              <h2>Create Client Review Link</h2>
-              <p>Select creatives for client preview or sign-off</p>
-            </div>
-          </div>
-          <form id="createReviewLinkForm" class="form-stack">
-            <label class="form-label" for="revLinkTitle">Portal Title <input id="revLinkTitle" name="title" required placeholder="e.g. November Client Batch" /></label>
-            <label class="form-label" for="revLinkBrand">Brand (optional)
-              <select id="revLinkBrand" name="brand_id" class="select">
-                <option value="">All Brands</option>
-                ${(state.brands || []).map(b => `<option value="${e(b.id)}">${e(b.name)}</option>`).join('')}
-              </select>
-            </label>
-            <div class="form-group">
-              <div class="form-label" style="margin-bottom:6px;">Select Deliverables</div>
-              ${state.content.slice(0, 8).map(c => `
-                <label class="checkbox-line"><input type="checkbox" name="content_ids" value="${e(c.id)}" checked /><span>${e(trunc(c.caption, 42))} (${e(c.status)})</span></label>
-              `).join('') || '<div class="muted">Create draft content first.</div>'}
-            </div>
-            <label class="checkbox-line"><input type="checkbox" name="allow_decision" checked /><span>Allow client to Approve / Request Changes</span></label>
-            <label class="form-label" for="revExpiresHrs">Expires In (Hours) <input id="revExpiresHrs" name="expires_hours" type="number" min="1" max="720" value="168" /></label>
-            <button type="submit" class="btn btn-primary">${icon('link')} Generate Secure Portal Link</button>
-          </form>
-        </section>
-      </div>
-    `;
-  }
-
-  return pageHead(
-    'MULTI-TENANT SAAS & AGENCY COMMAND',
-    `${activeWks?.name || 'Workspace Governance'}.`,
-    'Isolate client workspaces, assign 5-tier RBAC roles and per-brand ACLs, track subscription quotas, and share tokenized client review portals.',
-    `
-      <button type="button" class="btn btn-subtle" data-action="open-workspace-switcher">${icon('network')} Switch Workspace</button>
-      <button type="button" class="btn btn-primary" data-action="refresh">${icon('refresh')} Sync SaaS State</button>
-    `
-  ) + tabsHtml + bodyHtml;
-}
-
-// --------------------------------------------------------------------------
 // 16. SCREEN 9: CONNECTIONS & SETTINGS
 // --------------------------------------------------------------------------
 function renderSettings() {
@@ -4912,7 +4579,7 @@ function renderSettings() {
 // 17. NAVIGATION, DIALOGS, MODALS & TOASTS
 // --------------------------------------------------------------------------
 function navigate(page) {
-  state.page = page;
+  state.page = page === 'saas' ? 'overview' : page;
   state.calendarEntries = null;
   $('sidebar')?.classList.remove('open');
   render();
@@ -5031,7 +4698,6 @@ function renderPaletteResults(query = '') {
     { id: 'calendar', title: 'Publishing Calendar', icon: 'calendar', tag: 'Module' },
     { id: 'analytics', title: 'Performance Analytics', icon: 'chart', tag: 'Module' },
     { id: 'operations', title: 'Pipeline Health', icon: 'activity', tag: 'Module' },
-    { id: 'saas', title: 'Team, Billing & Agency', icon: 'users', tag: 'SaaS' },
     { id: 'settings', title: 'Connections & Settings', icon: 'sliders', tag: 'Module' }
   ].filter(p => !q || p.title.toLowerCase().includes(q));
 
@@ -7358,7 +7024,6 @@ if (typeof globalThis !== 'undefined') {
     renderCalendar,
     renderAnalytics,
     renderOperations,
-    renderSaaS,
     renderSettings
   };
   globalThis.testAPI = {

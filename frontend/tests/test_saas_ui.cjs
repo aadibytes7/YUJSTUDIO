@@ -1,8 +1,9 @@
-/* Offline Demo Verification for Multi-Tenant SaaS, Team RBAC, Billing, Agency & Governance UI */
+/* Offline Demo Verification for Non-SaaS UI Simplification, Notifications, Audit Logs & Governance UI */
 const fs = require('fs');
 const vm = require('vm');
 const crypto = require('crypto');
 
+const htmlSrc = fs.readFileSync(__dirname + '/../index.html', 'utf8');
 const src = fs.readFileSync(__dirname + '/../app.js', 'utf8');
 const elements = new Map();
 function makeNode(id) {
@@ -39,64 +40,24 @@ const ctx = {
 };
 ctx.globalThis = ctx;
 vm.createContext(ctx);
-vm.runInContext(src + '\nglobalThis.__probeSaaS = { env, state, handleForm, handleAction, render, renderSaaS, renderOperations, renderSettings, notificationsModal };', ctx);
+vm.runInContext(src + '\nglobalThis.__probeSaaS = { env, state, navigate, handleForm, handleAction, render, renderOperations, renderSettings, notificationsModal };', ctx);
 
 async function run() {
   const api = ctx.__probeSaaS;
 
-  // 1. Render SaaS Workspaces Tab & Create Client Workspace
-  api.state.saasTab = 'workspaces';
-  const wksHtml = api.renderSaaS();
-  if (!wksHtml.includes('Tenant Workspaces') || !wksHtml.includes('Agency Portfolio Reporting')) {
-    throw new Error('SaaS workspaces tab missing portfolio/workspaces panels');
+  // 1. Verify Team, Billing & Agency SaaS nav & workspace switcher are removed
+  if (htmlSrc.includes('data-page="saas"') || htmlSrc.includes('Team, Billing &amp; Agency')) {
+    throw new Error('Expected Team, Billing & Agency section to be removed from sidebar HTML');
   }
-  const beforeWks = api.state.workspaces.length;
-  await api.handleForm({
-    id: 'createWorkspaceForm',
-    fields: { name: 'Client Zenith Studio', kind: 'client', client_name: 'Zenith Co' }
-  });
-  if (api.state.workspaces.length !== beforeWks + 1) throw new Error('Workspace creation failed in demo state');
-
-  // 2. Render Team Tab & Invite + Update Brand ACL
-  api.state.saasTab = 'team';
-  const teamHtml = api.renderSaaS();
-  if (!teamHtml.includes('OWNER') || !teamHtml.includes('APPROVER') || !teamHtml.includes('VIEWER')) {
-    throw new Error('Team tab missing 5-role SaaS permission model');
+  if (htmlSrc.includes('open-workspace-switcher') || htmlSrc.includes('PRO · OWNER')) {
+    throw new Error('Expected SaaS workspace switcher to be simplified out of sidebar HTML');
   }
-  await api.handleForm({
-    id: 'inviteMemberForm',
-    fields: { email: 'new.reviewer@agency.test', role: 'APPROVER', allowed_brand_ids: ['yuj-foundation'] }
-  });
-  if (!api.state.membersData.invitations.some(i => i.email === 'new.reviewer@agency.test')) {
-    throw new Error('Invitation not recorded in demo state');
-  }
-  await api.handleForm({
-    id: 'memberPermsForm',
-    dataset: { userId: 'usr-editor-1' },
-    fields: { role: 'ADMIN', brand_access_mode: 'restricted', 'bp_yuj-foundation_view': 'on', 'bp_yuj-foundation_edit': 'on' }
-  });
-  if (api.state.membersData.members.find(m => m.user_id === 'usr-editor-1').role !== 'ADMIN') {
-    throw new Error('Member role update failed');
+  api.navigate('saas');
+  if (api.state.page !== 'overview') {
+    throw new Error(`Expected navigate('saas') to fall back to overview, got ${api.state.page}`);
   }
 
-  // 3. Render Billing Tab & Verify Meters + Tiers
-  api.state.saasTab = 'billing';
-  const billHtml = api.renderSaaS();
-  for (const tier of ['Starter', 'Pro', 'Agency', 'Enterprise']) {
-    if (!billHtml.includes(tier)) throw new Error(`Billing tab missing ${tier} tier`);
-  }
-
-  // 4. Render Agency Portals Tab & Create Client Review Link
-  api.state.saasTab = 'agency';
-  await api.handleForm({
-    id: 'createReviewLinkForm',
-    fields: { title: 'Client Q4 Batch', brand_id: 'yuj-foundation', content_ids: ['draft-education'], allow_decision: 'on', expires_hours: '72' }
-  });
-  if (!api.state.reviewLinks.some(r => r.title === 'Client Q4 Batch')) {
-    throw new Error('Client review link creation failed in demo state');
-  }
-
-  // 5. Notifications Center, Email Prefs, Audit Logs & Privacy Settings
+  // 2. Notifications Center, Email Prefs, Audit Logs & Privacy Settings
   api.notificationsModal();
   const notifBody = makeNode('modalBody').innerHTML;
   if (!notifBody.includes('Instagram token expiring') || !notifBody.includes('notifPrefsForm')) {
@@ -118,7 +79,7 @@ async function run() {
     throw new Error('Settings screen missing privacy/export/deletion controls');
   }
 
-  console.log('PASS: verified Workspaces, 5-Role Team ACLs, Billing Meters/Tiers, Agency Review Links, 8-Event Notifications, Audit Logs & Privacy UI.');
+  console.log('PASS: verified Team/Billing SaaS UI removed while Notifications, Audit Logs & Privacy controls remain active.');
 }
 
 run().catch((err) => {
