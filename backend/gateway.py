@@ -6,9 +6,16 @@ continue to import cleanly.
 """
 from __future__ import annotations
 
-from app.config.settings import Config, EnvMode, valid_upstream
-from app.main import app, create_app
-from app.routers.proxy import ALLOWED_RENDERER, ALLOWED_SOCIAL, allowlisted
+import sys
+from pathlib import Path
+
+_BACKEND_DIR = str(Path(__file__).resolve().parent)
+if _BACKEND_DIR not in sys.path:
+    sys.path.insert(0, _BACKEND_DIR)
+
+from app.config.settings import Config, EnvMode, valid_upstream  # noqa: E402
+from app.main import app, create_app  # noqa: E402
+from app.routers.proxy import ALLOWED_RENDERER, ALLOWED_SOCIAL, allowlisted  # noqa: E402
 
 __all__ = [
     "ALLOWED_RENDERER",
