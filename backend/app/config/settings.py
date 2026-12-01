@@ -38,6 +38,17 @@ def _parse_bool(val: str | None, default: bool = False) -> bool:
     return val.strip().lower() in ("1", "true", "yes", "on")
 
 
+def _normalize_public_base_url(raw: str) -> str:
+    val = (raw or "").strip().strip('"').strip("'").strip().rstrip("/")
+    if not val:
+        return ""
+    if "://" not in val:
+        host_part = val.split("/", 1)[0].split(":", 1)[0].lower()
+        scheme = "http" if host_part in ("localhost", "127.0.0.1") else "https"
+        val = f"{scheme}://{val}"
+    return val
+
+
 @dataclass(frozen=True)
 class Config:
     env_mode: str = ""
@@ -174,7 +185,7 @@ class Config:
 
     def resolve_base_url(self, request_base_url: str = "") -> str:
         if self.public_base_url:
-            return self.public_base_url.rstrip("/")
+            return _normalize_public_base_url(self.public_base_url)
         return (request_base_url or "").rstrip("/")
 
     def platform_capabilities(self) -> dict[str, bool]:
@@ -203,7 +214,7 @@ class Config:
             console_origin=os.getenv("YUJ_CONSOLE_ORIGIN", ""),
             cookie_secure=_parse_bool(os.getenv("YUJ_COOKIE_SECURE"), default=True),
             allow_http_upstream=_parse_bool(os.getenv("YUJ_ALLOW_HTTP_UPSTREAM"), default=False),
-            public_base_url=os.getenv("PUBLIC_BASE_URL", ""),
+            public_base_url=_normalize_public_base_url(os.getenv("PUBLIC_BASE_URL", "")),
             instagram_app_id=os.getenv("INSTAGRAM_APP_ID", "") or os.getenv("META_APP_ID", ""),
             instagram_app_secret=os.getenv("INSTAGRAM_APP_SECRET", "") or os.getenv("META_APP_SECRET", ""),
             instagram_redirect_uri=os.getenv("INSTAGRAM_REDIRECT_URI", ""),
@@ -277,8 +288,14 @@ class Config:
                 if p.scheme not in ("http", "https") or not p.netloc or p.path not in ("", "/"):
                     raise ValueError("YUJ_CONSOLE_ORIGIN must be an explicit browser origin, e.g. https://studio.example.org")
 
-        if self.public_base_url:
-            valid_upstream(self.public_base_url, self.allow_http_upstream or self.resolved_mode != EnvMode.PRODUCTION)
+        normalized_public = _normalize_public_base_url(self.public_base_url)
+        if normalized_public:
+            p = urlsplit(normalized_public)
+            allow_http = self.allow_http_upstream or self.resolved_mode != EnvMode.PRODUCTION
+            if not p.hostname or p.username or p.password or p.fragment or p.query:
+                raise ValueError("PUBLIC_BASE_URL must be a valid base URL without credentials, query or fragment")
+            if p.scheme != "https" and (not allow_http or p.scheme != "http"):
+                raise ValueError("PUBLIC_BASE_URL must use HTTPS in production")
 
         if self.resolved_mode == EnvMode.PRODUCTION:
             if len(self.session_secret) < 32:

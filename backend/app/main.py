@@ -213,6 +213,10 @@ def create_app(settings: Config | None = None) -> FastAPI:
     async def stylesheet():
         return FileResponse(frontend_dir / "styles.css", media_type="text/css")
 
+    @app.get("/redesign.css")
+    async def redesign_stylesheet():
+        return FileResponse(frontend_dir / "redesign.css", media_type="text/css", headers={"Cache-Control": "no-cache"})
+
     @app.get("/app.js")
     async def javascript():
         return FileResponse(frontend_dir / "app.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})

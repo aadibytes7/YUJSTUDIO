@@ -94,6 +94,15 @@ def test_production_config_validation_and_security_headers(tmp_path: Path):
     with pytest.raises(ValueError, match="PostgreSQL"):
         Config(**{**base_kwargs, "database_url": "sqlite:///prod.db"}).validate()
 
+    # Bare hostname / whitespace / subpath in public_base_url must normalize cleanly
+    bare_cfg = Config(**{**base_kwargs, "public_base_url": " yujstudio.onrender.com "})
+    bare_cfg.validate()
+    assert bare_cfg.resolve_base_url() == "https://yujstudio.onrender.com"
+
+    subpath_cfg = Config(**{**base_kwargs, "public_base_url": "https://studio.yuj.example/app/"})
+    subpath_cfg.validate()
+    assert subpath_cfg.resolve_base_url() == "https://studio.yuj.example/app"
+
     # Security headers & X-Request-ID present on responses
     app = _app(tmp_path)
     with TestClient(app) as client:
@@ -102,6 +111,7 @@ def test_production_config_validation_and_security_headers(tmp_path: Path):
         assert r.headers.get("X-Request-ID", "").startswith("req_")
         assert r.headers.get("X-Content-Type-Options") == "nosniff"
         assert r.headers.get("X-Frame-Options") == "DENY"
+        assert client.get("/redesign.css").status_code == 200
 
 
 def test_brand_acl_gaps_closed_across_intelligence_accounts_insights_uploads_and_proxy(tmp_path: Path):
