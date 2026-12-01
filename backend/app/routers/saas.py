@@ -14,7 +14,7 @@ from app.schemas.api import (
     PublicReviewDecisionIn,
     ReviewLinkCreateIn,
 )
-from app.security.auth import SESSION_COOKIE
+from app.security.auth import SESSION_COOKIE, AuthService
 
 router = APIRouter(tags=["agency-notifications-admin-privacy"])
 
@@ -27,6 +27,8 @@ async def create_client_review_link(request: Request, payload: ReviewLinkCreateI
     ctx = request.app.state.auth.require_session(request, write=True, capability="review_link")
     if not ctx.workspace_id:
         raise HTTPException(400, "No active workspace")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        AuthService.assert_brand_permission(db, ctx, payload.brand_id, "view")
     return request.app.state.workspaces.create_review_link(
         workspace_id=ctx.workspace_id,
         actor_user_id=ctx.user_id,
@@ -35,6 +37,8 @@ async def create_client_review_link(request: Request, payload: ReviewLinkCreateI
         content_ids=payload.content_ids,
         allow_decision=payload.allow_decision,
         expires_hours=payload.expires_hours,
+        brand_access_mode=ctx.brand_access_mode,
+        allowed_brand_ids=ctx.allowed_brand_ids,
     )
 
 
@@ -43,14 +47,14 @@ async def list_client_review_links(request: Request):
     ctx = request.app.state.auth.require_session(request, write=False)
     if not ctx.workspace_id:
         raise HTTPException(400, "No active workspace")
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
-        links = (
-            db.query(ClientReviewLink)
-            .filter(ClientReviewLink.workspace_id == ctx.workspace_id)
-            .order_by(ClientReviewLink.created_at.desc())
-            .limit(50)
-            .all()
-        )
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        q = db.query(ClientReviewLink).filter(ClientReviewLink.workspace_id == ctx.workspace_id)
+        if ctx.brand_access_mode == "restricted":
+            allowed = list(ctx.allowed_brand_ids or ())
+            if not allowed:
+                return []
+            q = q.filter(ClientReviewLink.brand_id.in_(allowed))
+        links = q.order_by(ClientReviewLink.created_at.desc()).limit(50).all()
         return [
             {
                 "id": lnk.id,
@@ -70,7 +74,7 @@ async def list_client_review_links(request: Request):
 @router.delete("/api/v1/agency/review-links/{link_id}")
 async def revoke_client_review_link(request: Request, link_id: str):
     ctx = request.app.state.auth.require_session(request, write=True, capability="review_link")
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         link = (
             db.query(ClientReviewLink)
             .filter(ClientReviewLink.id == link_id, ClientReviewLink.workspace_id == ctx.workspace_id)
@@ -78,6 +82,7 @@ async def revoke_client_review_link(request: Request, link_id: str):
         )
         if not link:
             raise HTTPException(404, "Review link not found")
+        AuthService.assert_brand_permission(db, ctx, link.brand_id, "view")
         link.revoked_at = datetime.now(timezone.utc)
         db.flush()
     return {"status": "revoked", "id": link_id}
@@ -87,6 +92,8 @@ async def revoke_client_review_link(request: Request, link_id: str):
 async def public_review_portal(request: Request, token: str):
     if request.app.state.config.is_demo:
         raise HTTPException(503, "Demo mode has no live review portals")
+    auth = request.app.state.auth
+    auth.public_portal_limiter.consume(auth.client_ip(request))
     return request.app.state.workspaces.get_public_review_portal(token)
 
 
@@ -94,6 +101,9 @@ async def public_review_portal(request: Request, token: str):
 async def public_review_decision(request: Request, token: str, payload: PublicReviewDecisionIn):
     if request.app.state.config.is_demo:
         raise HTTPException(503, "Demo mode has no live review portals")
+    auth = request.app.state.auth
+    auth.validate_origin(request)
+    auth.public_portal_limiter.consume(auth.client_ip(request))
     return request.app.state.workspaces.submit_public_review_decision(
         token=token,
         content_id=payload.content_id,
@@ -132,7 +142,7 @@ async def agency_shared_calendar(request: Request, brand_id: str | None = None):
 @router.get("/api/v1/notifications")
 async def list_notifications(request: Request, limit: int = 50):
     ctx = request.app.state.auth.require_session(request, write=False)
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         rows = (
             db.query(Notification)
             .filter(
@@ -167,7 +177,7 @@ async def list_notifications(request: Request, limit: int = 50):
 @router.post("/api/v1/notifications/{notification_id}/read")
 async def mark_notification_read(request: Request, notification_id: str):
     ctx = request.app.state.auth.require_session(request, write=True)
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         ntf = (
             db.query(Notification)
             .filter(Notification.id == notification_id, Notification.user_id == ctx.user_id)
@@ -184,7 +194,7 @@ async def mark_notification_read(request: Request, notification_id: str):
 async def mark_all_notifications_read(request: Request):
     ctx = request.app.state.auth.require_session(request, write=True)
     now = datetime.now(timezone.utc)
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         db.query(Notification).filter(
             Notification.user_id == ctx.user_id,
             Notification.workspace_id == ctx.workspace_id,
@@ -238,9 +248,35 @@ async def admin_monitoring_and_activity(request: Request):
         raise HTTPException(400, "No active workspace")
     audit = request.app.state.workspaces.get_admin_audit_data(ctx.workspace_id)
     usage = request.app.state.billing.get_workspace_usage(ctx.workspace_id)
+    cfg = request.app.state.config
+    db_ok = request.app.state.db.healthcheck()
+    redis_status = "not_configured"
+    queue_depth = 0
+    if cfg.redis_url:
+        try:
+            import redis
+
+            r = redis.Redis.from_url(cfg.redis_url, socket_connect_timeout=1, socket_timeout=1)
+            redis_status = "ok" if r.ping() else "error"
+            queue_depth = int(r.zcard("arq:queue") or 0) if redis_status == "ok" else 0
+        except Exception:
+            redis_status = "error"
+    monitoring = dict(audit["monitoring"])
+    monitoring.update(
+        {
+            "api_status": "ok",
+            "database_ok": db_ok,
+            "redis_status": redis_status,
+            "queue_depth": queue_depth,
+        }
+    )
+    if not db_ok:
+        monitoring["alerts"] = list(monitoring.get("alerts", [])) + [
+            {"code": "database_failure", "severity": "danger", "message": "Database health check failed."}
+        ]
     return {
         "workspace_id": ctx.workspace_id,
-        "monitoring": audit["monitoring"],
+        "monitoring": monitoring,
         "account_history": audit["account_history"],
         "publishing_history": audit["publishing_history"],
         "recent_activity": audit["audit_logs"][:30],
@@ -272,7 +308,7 @@ async def export_data(request: Request):
 @router.get("/api/v1/privacy/settings")
 async def get_privacy_settings(request: Request):
     ctx = request.app.state.auth.require_session(request, write=False)
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         wks = db.query(Workspace).filter(Workspace.id == ctx.workspace_id).first()
         return wks.privacy_settings_json if wks else {}
 
@@ -280,7 +316,7 @@ async def get_privacy_settings(request: Request):
 @router.put("/api/v1/privacy/settings")
 async def update_privacy_settings(request: Request, payload: PrivacySettingsIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="manage_privacy")
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         wks = db.query(Workspace).filter(Workspace.id == ctx.workspace_id).first()
         if not wks:
             raise HTTPException(404, "Workspace not found")

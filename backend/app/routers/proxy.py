@@ -25,7 +25,17 @@ from app.schemas.api import (
     RescheduleIn,
     ScheduleIn,
 )
-from app.security.auth import AuthService, ROLE_CAPABILITIES, normalize_role
+from app.security.auth import AuthService
+
+
+def _social_route_capability(method: str, route: str) -> str | None:
+    if method in ("GET", "HEAD", "OPTIONS"):
+        return None
+    if route.endswith("/approve") or route.endswith("/reject"):
+        return "approve_reject"
+    if route.endswith("/schedule") or route.endswith("/reschedule"):
+        return "schedule_publish"
+    return "create_edit"
 
 router = APIRouter(tags=["compatibility-proxy"])
 
@@ -96,7 +106,8 @@ async def forward(
     allow: dict[str, list[str]],
     route: str,
 ):
-    request.app.state.auth.require_session(request, write=request.method != "GET")
+    cap = _social_route_capability(request.method.upper(), route)
+    request.app.state.auth.require_session(request, write=request.method != "GET", capability=cap)
     if not allowlisted(request.method, route, allow):
         raise HTTPException(404, "This service operation is not exposed in the console")
 
@@ -111,9 +122,14 @@ async def forward(
 
     raw = b""
     if request.method in {"POST", "PATCH"}:
-        raw = await request.body()
-        if len(raw) > 10 * 1024 * 1024:
-            raise HTTPException(413, "Console request exceeds size limit")
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > 10 * 1024 * 1024:
+                raise HTTPException(413, "Console request exceeds size limit")
+            chunks.append(chunk)
+        raw = b"".join(chunks)
 
     headers = {header: key}
     content_type = request.headers.get("content-type", "")
@@ -182,23 +198,32 @@ async def social_proxy(path: str, request: Request):
         raise HTTPException(404, "This service operation is not exposed in the console")
 
     def _require_cap(cap: str) -> None:
-        eff_role = normalize_role(ctx.workspace_role or ctx.role)
-        if cap not in ROLE_CAPABILITIES.get(eff_role, set()):
-            raise HTTPException(403, f"Role '{eff_role}' lacks permission for '{cap}'")
+        AuthService.enforce_capability(ctx, cap)
 
     if request.method == "POST" and route == "/v1/assets":
         _require_cap("create_edit")
+        request.app.state.auth.upload_limiter.consume(ctx.user_id)
+        max_possible = max(cfg.max_image_bytes, cfg.max_video_bytes)
         form = await request.form()
         file = form.get("file") or form.get("asset")
         if not file:
             raise HTTPException(400, "No file uploaded")
         brand_id = form.get("brand_id") or form.get("brand") or None
-        data = await file.read()
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            b_id = resolve_owned_brand_id(db, ctx.user_id, str(brand_id), workspace_id=ctx.workspace_id) if brand_id else None
+            AuthService.assert_brand_permission(db, ctx, b_id, "edit")
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            chunk = await file.read(64 * 1024)
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > max_possible:
+                raise HTTPException(413, "Upload exceeds maximum allowed size")
+            chunks.append(chunk)
+        data = b"".join(chunks)
         request.app.state.billing.check_quota(ctx.workspace_id, metric="media_storage_mb", increment=len(data))
-        if brand_id:
-            with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-                b_id = resolve_owned_brand_id(db, ctx.user_id, str(brand_id), workspace_id=ctx.workspace_id)
-                AuthService.assert_brand_permission(db, ctx, b_id, "edit")
         asset = request.app.state.storage.store_bytes_directly(
             user_id=ctx.user_id,
             workspace_id=ctx.workspace_id,
@@ -206,7 +231,7 @@ async def social_proxy(path: str, request: Request):
             original_filename=getattr(file, "filename", "asset.bin") or "asset.bin",
             declared_mime=getattr(file, "content_type", "") or "",
             data=data,
-            base_url=str(request.base_url).rstrip("/"),
+            base_url=cfg.resolve_base_url(str(request.base_url)),
         )
         return JSONResponse(
             {
@@ -242,8 +267,7 @@ async def social_proxy(path: str, request: Request):
         payload = CampaignCreateIn(**body)
         with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
             owned_brand_id = resolve_owned_brand_id(db, ctx.user_id, payload.brand_id, workspace_id=ctx.workspace_id)
-            if owned_brand_id:
-                AuthService.assert_brand_permission(db, ctx, owned_brand_id, "edit")
+            AuthService.assert_brand_permission(db, ctx, owned_brand_id, "edit")
             camp = Campaign(
                 user_id=ctx.user_id,
                 workspace_id=ctx.workspace_id,
@@ -274,7 +298,7 @@ async def social_proxy(path: str, request: Request):
 
     if request.method == "GET" and route == "/v1/plans":
         with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            return [_serialize_plan(p) for p in list_owned(db, EditorialPlan, ctx.user_id, workspace_id=ctx.workspace_id)]
+            return [_serialize_plan(p) for p in list_owned(db, EditorialPlan, ctx.user_id, **scope_kw)]
 
     if request.method == "POST" and route == "/v1/planning/objective-preview":
         _require_cap("create_edit")
@@ -382,10 +406,14 @@ async def social_proxy(path: str, request: Request):
     if request.method == "POST" and route == "/v1/content":
         _require_cap("create_edit")
         payload = ContentCreateIn(**body)
+        brand_ref = payload.brand_id or payload.brand
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            b_id = resolve_owned_brand_id(db, ctx.user_id, brand_ref, workspace_id=ctx.workspace_id) if brand_ref else None
+            AuthService.assert_brand_permission(db, ctx, b_id, "edit")
         item = request.app.state.approvals.create_content(
             user_id=ctx.user_id,
             workspace_id=ctx.workspace_id,
-            brand_id=payload.brand_id or payload.brand,
+            brand_id=brand_ref,
             campaign_id=payload.campaign_id,
             media_asset_id=payload.media_asset_id or payload.media_id,
             carousel_asset_ids=payload.carousel_asset_ids,
@@ -404,6 +432,11 @@ async def social_proxy(path: str, request: Request):
         _require_cap("create_edit")
         content_id = route.split("/")[3]
         payload = ContentPatchIn(**body)
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not existing:
+                raise HTTPException(404, "Content not found")
+            AuthService.assert_brand_permission(db, ctx, existing.brand_id, "edit")
         item = request.app.state.approvals.edit_content(
             user_id=ctx.user_id,
             workspace_id=ctx.workspace_id,
@@ -423,6 +456,11 @@ async def social_proxy(path: str, request: Request):
         _require_cap("approve_reject")
         content_id = route.split("/")[3]
         payload = ApprovalDecisionIn(**body)
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not existing:
+                raise HTTPException(404, "Content not found")
+            AuthService.assert_brand_permission(db, ctx, existing.brand_id, "approve")
         item = request.app.state.approvals.approve_content(
             user_id=ctx.user_id,
             actor_user_id=ctx.user_id,
@@ -437,6 +475,11 @@ async def social_proxy(path: str, request: Request):
         _require_cap("approve_reject")
         content_id = route.split("/")[3]
         payload = ApprovalDecisionIn(**body)
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not existing:
+                raise HTTPException(404, "Content not found")
+            AuthService.assert_brand_permission(db, ctx, existing.brand_id, "approve")
         item = request.app.state.approvals.reject_content(
             user_id=ctx.user_id,
             actor_user_id=ctx.user_id,
@@ -451,6 +494,11 @@ async def social_proxy(path: str, request: Request):
         _require_cap("schedule_publish")
         content_id = route.split("/")[3]
         payload = ScheduleIn(**body)
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not existing:
+                raise HTTPException(404, "Content not found")
+            AuthService.assert_brand_permission(db, ctx, existing.brand_id, "publish")
         immediate = payload.scheduled_at is None
         jobs = request.app.state.scheduler.schedule_content(
             user_id=ctx.user_id,
@@ -463,20 +511,24 @@ async def social_proxy(path: str, request: Request):
             immediate=immediate,
         )
         if immediate:
-            base_url = str(request.base_url).rstrip("/")
+            base_url = cfg.resolve_base_url(str(request.base_url))
             done_jobs = [
                 await request.app.state.scheduler.execute_publish_job(j.id, worker_id="api-immediate", base_url=base_url)
                 for j in jobs
             ]
-            ok = any(j.status == "PUBLISHED" for j in done_jobs)
+            ok_count = sum(1 for j in done_jobs if j.status == "PUBLISHED")
+            partial_ok = 0 < ok_count < len(done_jobs)
+            status_label = "success" if ok_count == len(done_jobs) and ok_count > 0 else ("partial_success" if partial_ok else "error")
             return JSONResponse(
                 {
-                    "status": "success" if ok else "error",
+                    "status": status_label,
+                    "partial_success": partial_ok,
                     "jobs": [serialize_job(j) for j in done_jobs],
                     "error": next((j.last_error_message for j in done_jobs if j.last_error_message), None),
                 },
-                status_code=200 if ok else 400,
+                status_code=200 if ok_count > 0 else 400,
             )
+        await request.app.state.scheduler.enqueue_jobs(jobs)
         return [serialize_job(j) for j in jobs]
 
     if request.method == "GET" and route in ("/v1/jobs", "/v1/calendar"):
@@ -487,6 +539,11 @@ async def social_proxy(path: str, request: Request):
         _require_cap("schedule_publish")
         job_id = route.split("/")[3]
         payload = RescheduleIn(**body)
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            existing_job = get_owned(db, PublishJob, job_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not existing_job:
+                raise HTTPException(404, "Publish job not found")
+            AuthService.assert_brand_permission(db, ctx, existing_job.brand_id, "publish")
         job = request.app.state.scheduler.reschedule_job(
             user_id=ctx.user_id,
             workspace_id=ctx.workspace_id,
@@ -526,6 +583,10 @@ async def social_proxy(path: str, request: Request):
             workspace_id=ctx.workspace_id,
             allowed_brand_ids=ctx.allowed_brand_ids,
             brand_access_mode=ctx.brand_access_mode,
+            brand_id=request.query_params.get("brand_id"),
+            platform=request.query_params.get("platform"),
+            account_id=request.query_params.get("account_id"),
+            campaign_id=request.query_params.get("campaign_id"),
         )
 
     if request.method == "GET" and route == "/v1/production/status":

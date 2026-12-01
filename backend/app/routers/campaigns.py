@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 
-from app.models.entities import Campaign, ContentItem, InstagramAccount, MediaAsset, PublishJob
+from app.models.entities import AuditLog, Brand, Campaign, ContentItem, InstagramAccount, MediaAsset, PublishJob, WorkerHeartbeat
 from app.repositories.base import get_owned, list_owned, resolve_owned_brand_id
 from app.schemas.api import CampaignCreateIn, CampaignTransitionIn, CaptionSuggestIn
 from app.security.auth import AuthService
@@ -47,8 +47,7 @@ async def create_campaign(request: Request, payload: CampaignCreateIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
     with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         owned_brand_id = resolve_owned_brand_id(db, ctx.user_id, payload.brand_id, workspace_id=ctx.workspace_id)
-        if owned_brand_id:
-            AuthService.assert_brand_permission(db, ctx, owned_brand_id, "edit")
+        AuthService.assert_brand_permission(db, ctx, owned_brand_id, "edit")
         camp = Campaign(
             user_id=ctx.user_id,
             workspace_id=ctx.workspace_id,
@@ -98,14 +97,25 @@ async def ops_overview(request: Request):
             allowed_brand_ids=ctx.allowed_brand_ids,
             brand_access_mode=ctx.brand_access_mode,
         )
+        brands = list_owned(db, Brand, ctx.user_id, **kw)
         accounts = list_owned(db, InstagramAccount, ctx.user_id, **kw)
         content_list = list_owned(db, ContentItem, ctx.user_id, **kw)
         jobs = list_owned(db, PublishJob, ctx.user_id, **kw)
         campaigns = list_owned(db, Campaign, ctx.user_id, **kw)
         assets = list_owned(db, MediaAsset, ctx.user_id, **kw)
+        recent_audit = (
+            db.query(AuditLog)
+            .filter(AuditLog.workspace_id == ctx.workspace_id if ctx.workspace_id else AuditLog.user_id == ctx.user_id)
+            .order_by(AuditLog.created_at.desc())
+            .limit(12)
+            .all()
+        )
+        latest_hb = db.query(WorkerHeartbeat).order_by(WorkerHeartbeat.last_heartbeat_at.desc()).first()
 
     connected_count = sum(1 for a in accounts if a.eligible and a.status == "connected")
-    drafts = sum(1 for c in content_list if c.status in ("DRAFT", "IN_REVIEW"))
+    drafts = sum(1 for c in content_list if c.status == "DRAFT")
+    in_review = sum(1 for c in content_list if c.status in ("DRAFT", "IN_REVIEW"))
+    changes_requested = sum(1 for c in content_list if c.status == "CHANGES_REQUESTED")
     approved = sum(1 for c in content_list if c.status == "APPROVED")
     published = sum(1 for c in content_list if c.status == "PUBLISHED")
     scheduled_jobs = sum(1 for j in jobs if j.status == "SCHEDULED")
@@ -116,12 +126,15 @@ async def ops_overview(request: Request):
         alerts.append({"kind": "publishing_exceptions", "count": failed_jobs, "brand": "Workspace"})
     reauth = sum(1 for a in accounts if a.status in ("reauth_required", "revoked"))
     if reauth:
-        alerts.append({"kind": "instagram_reauth_required", "count": reauth, "brand": "Instagram"})
+        alerts.append({"kind": "instagram_reauth_required", "count": reauth, "brand": "Social Accounts"})
 
     return {
         "workspace_id": ctx.workspace_id,
+        "total_brands": len(brands),
         "accounts_connected": connected_count,
-        "awaiting_approval": drafts,
+        "draft_content": drafts,
+        "awaiting_approval": in_review,
+        "changes_requested": changes_requested,
         "approved_ready": approved,
         "published": published,
         "scheduled_jobs": scheduled_jobs,
@@ -132,6 +145,27 @@ async def ops_overview(request: Request):
             "paused": sum(1 for c in campaigns if c.status == "paused"),
             "completed": sum(1 for c in campaigns if c.status == "completed"),
         },
+        "upcoming_campaigns": [
+            {"id": c.id, "name": c.name, "objective": c.objective, "status": c.status}
+            for c in campaigns
+            if c.status in ("draft", "active")
+        ][:6],
+        "queue_health": {
+            "worker_status": latest_hb.status if latest_hb else "unknown",
+            "last_heartbeat_at": latest_hb.last_heartbeat_at.isoformat() if (latest_hb and latest_hb.last_heartbeat_at) else None,
+            "pending": scheduled_jobs,
+            "failed": failed_jobs,
+        },
+        "recent_activities": [
+            {
+                "id": a.id,
+                "action": a.action,
+                "resource_type": a.resource_type,
+                "resource_id": a.resource_id,
+                "created_at": a.created_at.isoformat() if a.created_at else None,
+            }
+            for a in recent_audit
+        ],
         "creative_imports": len(assets),
         "alerts": alerts,
         "outbox": {"pending": scheduled_jobs, "failed": failed_jobs},
@@ -141,13 +175,12 @@ async def ops_overview(request: Request):
 @router.post("/ai/caption-suggestions")
 async def generate_caption_suggestions(request: Request, payload: CaptionSuggestIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    request.app.state.auth.ai_limiter.consume(ctx.user_id)
     request.app.state.billing.check_quota(ctx.workspace_id, metric="ai_generations_monthly", increment=1)
     brand_ref = payload.brand_id or payload.brand
-    if brand_ref:
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            b_id = resolve_owned_brand_id(db, ctx.user_id, brand_ref, workspace_id=ctx.workspace_id)
-            if b_id:
-                AuthService.assert_brand_permission(db, ctx, b_id, "edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        b_id = resolve_owned_brand_id(db, ctx.user_id, brand_ref, workspace_id=ctx.workspace_id) if brand_ref else None
+        AuthService.assert_brand_permission(db, ctx, b_id, "edit")
     out = await request.app.state.intelligence.generate_captions(
         user_id=ctx.user_id,
         workspace_id=ctx.workspace_id,

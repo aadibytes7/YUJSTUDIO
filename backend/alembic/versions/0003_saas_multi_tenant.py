@@ -58,6 +58,13 @@ def upgrade() -> None:
 
     if bind.dialect.name == "postgresql":
         for table in WORKSPACE_SCOPED_TABLES:
+            cols = {c["name"] for c in insp.get_columns(table)} if insp.has_table(table) else set()
+            has_user_id = "user_id" in cols
+            user_clause = (
+                "OR (user_id IS NOT NULL AND user_id = NULLIF(current_setting('app.current_user_id', true), ''))"
+                if has_user_id
+                else ""
+            )
             op.execute(sa.text(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY"))
             op.execute(sa.text(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY"))
             op.execute(sa.text(f"DROP POLICY IF EXISTS workspace_isolation_{table} ON {table}"))
@@ -68,18 +75,12 @@ def upgrade() -> None:
                     USING (
                         current_setting('app.system_worker', true) = 'true'
                         OR workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')
-                        OR (
-                            user_id IS NOT NULL
-                            AND user_id = NULLIF(current_setting('app.current_user_id', true), '')
-                        )
+                        {user_clause}
                     )
                     WITH CHECK (
                         current_setting('app.system_worker', true) = 'true'
                         OR workspace_id = NULLIF(current_setting('app.current_workspace_id', true), '')
-                        OR (
-                            user_id IS NOT NULL
-                            AND user_id = NULLIF(current_setting('app.current_user_id', true), '')
-                        )
+                        {user_clause}
                     )
                     """
                 )

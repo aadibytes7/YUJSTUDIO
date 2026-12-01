@@ -15,11 +15,13 @@ NOTIFICATION_EVENTS = (
     "content_awaiting_approval",
     "content_approved",
     "content_rejected",
+    "upcoming_publishing",
     "post_published",
     "publishing_failed",
     "instagram_token_expiring",
     "account_disconnected",
     "scheduled_job_failed",
+    "worker_failed",
 )
 
 
@@ -95,7 +97,7 @@ class NotificationService:
             event_type = "scheduled_job_failed" if "fail" in event_type else event_type
 
         created_ids: list[str] = []
-        with self.db.session(user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(user_id, workspace_id=workspace_id, system_worker=workspace_id is None) as db:
             target_user_ids: list[str] = []
             if workspace_id:
                 members = (
@@ -145,7 +147,7 @@ class NotificationService:
         return created_ids
 
     def get_or_create_preferences(self, *, user_id: str, workspace_id: str) -> dict[str, Any]:
-        with self.db.session(user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(user_id, workspace_id=workspace_id, system_worker=workspace_id is None) as db:
             pref = (
                 db.query(NotificationPreference)
                 .filter(
@@ -195,7 +197,7 @@ class NotificationService:
         events: dict[str, dict[str, bool]] | None = None,
     ) -> dict[str, Any]:
         self.get_or_create_preferences(user_id=user_id, workspace_id=workspace_id)
-        with self.db.session(user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(user_id, workspace_id=workspace_id, system_worker=workspace_id is None) as db:
             pref = (
                 db.query(NotificationPreference)
                 .filter(

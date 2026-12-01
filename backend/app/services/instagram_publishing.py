@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -250,6 +251,36 @@ class InstagramPublishingService:
                 user_message="Network timeout during Instagram publish; reconciliation required before retrying.",
             )
 
+    async def reconcile_container_and_media(
+        self,
+        ig_user_id: str,
+        access_token: str,
+        container_id: str,
+    ) -> dict[str, str | None]:
+        """Checks container status and recent published media to verify external post ID & permalink."""
+        status_code, payload = await self.get_container_status(container_id, access_token)
+        remote_media_id = payload.get("id") if status_code == "PUBLISHED" and payload.get("id") != container_id else None
+        permalink = None
+        if status_code == "PUBLISHED":
+            try:
+                async with self._client() as client:
+                    media_resp = await client.get(
+                        f"{self._base()}/{ig_user_id}/media",
+                        params={"fields": "id,permalink,timestamp", "limit": 10, "access_token": access_token},
+                    )
+                    if media_resp.status_code == 200:
+                        items = media_resp.json().get("data") or []
+                        if items:
+                            remote_media_id = str(items[0].get("id") or "") or remote_media_id
+                            permalink = items[0].get("permalink")
+            except Exception:
+                pass
+        return {
+            "status_code": status_code,
+            "remote_media_id": remote_media_id,
+            "permalink": permalink,
+        }
+
     async def publish_photo(
         self,
         *,
@@ -258,6 +289,7 @@ class InstagramPublishingService:
         image_url: str,
         caption: str,
         alt_text: str | None = None,
+        on_container_created: Callable[[str], Awaitable[None]] | None = None,
     ) -> PublishResult:
         if not image_url.startswith("https://") and not (self.config.allow_http_upstream and image_url.startswith("http://")):
             return PublishResult(
@@ -281,6 +313,8 @@ class InstagramPublishingService:
                 error_message=str(((err_data or {}).get("error") or {}).get("message") or "Container creation failed"),
                 user_message=msg,
             )
+        if on_container_created:
+            await on_container_created(container_id)
         return await self.publish_container_and_verify(account.ig_user_id, access_token, container_id)
 
     async def publish_reel(
@@ -293,6 +327,7 @@ class InstagramPublishingService:
         caption: str,
         cover_url: str | None = None,
         share_to_feed: bool = True,
+        on_container_created: Callable[[str], Awaitable[None]] | None = None,
     ) -> PublishResult:
         try:
             self.validate_reel_asset(asset)
@@ -333,6 +368,8 @@ class InstagramPublishingService:
                 error_message=str(((err_data or {}).get("error") or {}).get("message") or "Reels container creation failed"),
                 user_message=msg,
             )
+        if on_container_created:
+            await on_container_created(container_id)
 
         poll_err = await self.poll_container_until_ready(container_id, access_token)
         if poll_err is not None:
@@ -347,6 +384,7 @@ class InstagramPublishingService:
         access_token: str,
         items: list[tuple[MediaAsset, str]],
         caption: str,
+        on_container_created: Callable[[str], Awaitable[None]] | None = None,
     ) -> PublishResult:
         if len(items) < 2 or len(items) > 10:
             return PublishResult(
@@ -399,6 +437,8 @@ class InstagramPublishingService:
                 error_message=str(((err_data or {}).get("error") or {}).get("message") or "Carousel parent container failed"),
                 user_message=msg,
             )
+        if on_container_created:
+            await on_container_created(parent_id)
 
         poll_err = await self.poll_container_until_ready(parent_id, access_token)
         if poll_err is not None:
@@ -413,6 +453,7 @@ class InstagramPublishingService:
         access_token: str,
         asset: MediaAsset,
         media_url: str,
+        on_container_created: Callable[[str], Awaitable[None]] | None = None,
     ) -> PublishResult:
         try:
             self.validate_story_asset(account, asset)
@@ -441,6 +482,8 @@ class InstagramPublishingService:
                 error_message=str(((err_data or {}).get("error") or {}).get("message") or "Story container creation failed"),
                 user_message=msg,
             )
+        if on_container_created:
+            await on_container_created(container_id)
         if asset.media_kind == "video":
             poll_err = await self.poll_container_until_ready(container_id, access_token)
             if poll_err is not None:

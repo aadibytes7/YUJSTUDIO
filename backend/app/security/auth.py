@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
 
-from app.config.settings import Config, EnvMode
+from app.config.settings import Config
 from app.db.session import DatabaseManager
 from app.models.entities import BrandPermission, User, UserSession, Workspace, WorkspaceMember
 from app.security.crypto import hash_password, hmac_digest, verify_password
@@ -104,12 +104,53 @@ class AuthContext:
 
 
 class RateLimiter:
-    def __init__(self, max_attempts: int = 10, window_seconds: int = 300) -> None:
+    """Sliding-window rate limiter with optional Redis backing for multi-worker deployments."""
+
+    def __init__(
+        self,
+        max_attempts: int = 10,
+        window_seconds: int = 300,
+        *,
+        redis_url: str = "",
+        namespace: str = "rl",
+    ) -> None:
         self.max_attempts = max_attempts
         self.window_seconds = window_seconds
+        self.redis_url = redis_url
+        self.namespace = namespace
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
+        self._redis = None
+
+    def _get_redis(self):
+        if not self.redis_url:
+            return None
+        if self._redis is None:
+            try:
+                import redis
+
+                self._redis = redis.Redis.from_url(self.redis_url, socket_connect_timeout=1, socket_timeout=1)
+            except Exception:
+                self._redis = False
+        return self._redis or None
+
+    def _redis_key(self, key: str) -> str:
+        return f"yuj:{self.namespace}:{key}"
 
     def check(self, key: str) -> None:
+        r = self._get_redis()
+        if r is not None:
+            try:
+                now_ms = int(time.time() * 1000)
+                cutoff = now_ms - (self.window_seconds * 1000)
+                rk = self._redis_key(key)
+                r.zremrangebyscore(rk, 0, cutoff)
+                if int(r.zcard(rk) or 0) >= self.max_attempts:
+                    raise HTTPException(429, "Too many attempts. Please try again later.")
+                return
+            except HTTPException:
+                raise
+            except Exception:
+                pass
         now = time.monotonic()
         bucket = self._buckets[key]
         while bucket and bucket[0] < now - self.window_seconds:
@@ -118,9 +159,32 @@ class RateLimiter:
             raise HTTPException(429, "Too many attempts. Please try again later.")
 
     def record_failure(self, key: str) -> None:
+        r = self._get_redis()
+        if r is not None:
+            try:
+                now_ms = int(time.time() * 1000)
+                rk = self._redis_key(key)
+                member = f"{now_ms}:{secrets.token_hex(4)}"
+                pipe = r.pipeline()
+                pipe.zadd(rk, {member: now_ms})
+                pipe.expire(rk, self.window_seconds + 5)
+                pipe.execute()
+                return
+            except Exception:
+                pass
         self._buckets[key].append(time.monotonic())
 
+    def consume(self, key: str) -> None:
+        self.check(key)
+        self.record_failure(key)
+
     def clear(self, key: str) -> None:
+        r = self._get_redis()
+        if r is not None:
+            try:
+                r.delete(self._redis_key(key))
+            except Exception:
+                pass
         self._buckets.pop(key, None)
 
 
@@ -128,8 +192,24 @@ class AuthService:
     def __init__(self, config: Config, db: DatabaseManager) -> None:
         self.config = config
         self.db = db
-        self.login_limiter = RateLimiter(max_attempts=10, window_seconds=300)
-        self.email_limiter = RateLimiter(max_attempts=8, window_seconds=300)
+        r_url = config.redis_url
+        self.login_limiter = RateLimiter(max_attempts=10, window_seconds=300, redis_url=r_url, namespace="login")
+        self.email_limiter = RateLimiter(max_attempts=8, window_seconds=300, redis_url=r_url, namespace="email")
+        self.register_limiter = RateLimiter(max_attempts=20, window_seconds=600, redis_url=r_url, namespace="register")
+        self.upload_limiter = RateLimiter(max_attempts=40, window_seconds=300, redis_url=r_url, namespace="upload")
+        self.ai_limiter = RateLimiter(max_attempts=30, window_seconds=300, redis_url=r_url, namespace="ai")
+        self.public_portal_limiter = RateLimiter(max_attempts=60, window_seconds=60, redis_url=r_url, namespace="portal")
+        self.oauth_limiter = RateLimiter(max_attempts=20, window_seconds=300, redis_url=r_url, namespace="oauth")
+
+    def client_ip(self, request: Request) -> str:
+        direct = request.client.host if request.client else "unknown"
+        if self.config.trusted_proxies:
+            trusted = {p.strip() for p in self.config.trusted_proxies.split(",") if p.strip()}
+            if direct in trusted or "*" in trusted:
+                xff = request.headers.get("x-forwarded-for", "")
+                if xff:
+                    return xff.split(",")[0].strip()[:64]
+        return direct[:64]
 
     def _secret(self) -> str:
         return self.config.effective_session_secret
@@ -417,9 +497,15 @@ class AuthService:
                 raise HTTPException(403, "Cross-origin referer requests are forbidden")
             return
 
-        # In strict PRODUCTION mode, reject browser-less Origin-less POSTs to login/register unless non-browser API
-        if self.config.resolved_mode == EnvMode.PRODUCTION and request.headers.get("sec-fetch-site") in ("cross-site",):
+        # Reject cross-site fetch metadata in all modes
+        if request.headers.get("sec-fetch-site") in ("cross-site",):
             raise HTTPException(403, "Cross-site requests are forbidden")
+
+    @staticmethod
+    def enforce_capability(ctx: AuthContext, capability: str) -> None:
+        eff_role = normalize_role(ctx.workspace_role or ctx.role)
+        if capability not in ROLE_CAPABILITIES.get(eff_role, set()):
+            raise HTTPException(403, f"Role '{eff_role}' lacks permission for '{capability}'")
 
     def require_session(
         self,
@@ -456,10 +542,12 @@ class AuthService:
 
     @staticmethod
     def assert_brand_permission(db, ctx: AuthContext, brand_id: str | None, action: str = "view") -> None:
-        if not brand_id or ctx.brand_access_mode != "restricted" or not ctx.workspace_id:
+        if ctx.brand_access_mode != "restricted" or not ctx.workspace_id:
             return
         if normalize_role(ctx.workspace_role) in ("OWNER", "ADMIN"):
             return
+        if not brand_id:
+            raise HTTPException(403, "Restricted members must select an authorized brand")
         perm = (
             db.query(BrandPermission)
             .filter(

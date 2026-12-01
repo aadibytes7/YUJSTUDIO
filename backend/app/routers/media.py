@@ -17,14 +17,47 @@ from app.security.uploads import (
 router = APIRouter(tags=["media"])
 
 
+async def _read_upload_bounded(file_obj, max_bytes: int) -> bytes:
+    chunks: list[bytes] = []
+    total = 0
+    chunk_size = 64 * 1024
+    while True:
+        chunk = await file_obj.read(chunk_size)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(413, "Upload exceeds maximum allowed size")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+async def _read_body_bounded(request: Request, max_bytes: int) -> bytes:
+    cl = request.headers.get("content-length", "")
+    if cl:
+        try:
+            if int(cl) > max_bytes:
+                raise HTTPException(413, "Upload exceeds maximum allowed size")
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length header")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(413, "Upload exceeds maximum allowed size")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/api/v1/media/upload-url")
 async def create_media_upload_url(request: Request, payload: MediaUploadUrlIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    request.app.state.auth.upload_limiter.consume(ctx.user_id)
     request.app.state.billing.check_quota(ctx.workspace_id, metric="media_storage_mb", increment=payload.size_bytes)
-    if payload.brand_id:
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            b_id = resolve_owned_brand_id(db, ctx.user_id, payload.brand_id, workspace_id=ctx.workspace_id)
-            AuthService.assert_brand_permission(db, ctx, b_id, "edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        b_id = resolve_owned_brand_id(db, ctx.user_id, payload.brand_id, workspace_id=ctx.workspace_id) if payload.brand_id else None
+        AuthService.assert_brand_permission(db, ctx, b_id, "edit")
     base_url = str(request.base_url).rstrip("/")
     return request.app.state.storage.create_signed_upload(
         user_id=ctx.user_id,
@@ -40,6 +73,7 @@ async def create_media_upload_url(request: Request, payload: MediaUploadUrlIn):
 @router.put("/api/v1/media/direct-upload/{asset_id}")
 async def direct_local_upload(request: Request, asset_id: str, exp: int = 0, sig: str = ""):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    request.app.state.auth.upload_limiter.consume(ctx.user_id)
     storage = request.app.state.storage
     with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         asset = get_owned(db, MediaAsset, asset_id, ctx.user_id, workspace_id=ctx.workspace_id)
@@ -56,14 +90,12 @@ async def direct_local_upload(request: Request, asset_id: str, exp: int = 0, sig
     ):
         raise HTTPException(403, "Invalid or expired upload signature")
 
-    body = await request.body()
     max_allowed = (
         request.app.state.config.max_image_bytes
         if media_kind == "image"
         else request.app.state.config.max_video_bytes
     )
-    if len(body) > max_allowed:
-        raise HTTPException(413, "Upload exceeds maximum allowed size")
+    body = await _read_body_bounded(request, max_allowed)
     request.app.state.billing.check_quota(ctx.workspace_id, metric="media_storage_mb", increment=len(body))
     dest = sanitize_storage_filename(stored_filename, storage.local_uploads_dir)
     dest.write_bytes(body)
@@ -73,7 +105,12 @@ async def direct_local_upload(request: Request, asset_id: str, exp: int = 0, sig
 @router.post("/api/v1/media/finalize")
 async def finalize_media_upload(request: Request, payload: MediaFinalizeIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
-    base_url = str(request.base_url).rstrip("/")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        asset = get_owned(db, MediaAsset, payload.asset_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not asset:
+            raise HTTPException(404, "Media asset not found")
+        AuthService.assert_brand_permission(db, ctx, asset.brand_id, "edit")
+    base_url = request.app.state.config.resolve_base_url(str(request.base_url))
     return await request.app.state.storage.finalize_upload(
         user_id=ctx.user_id,
         workspace_id=ctx.workspace_id,
@@ -88,21 +125,31 @@ async def finalize_media_upload(request: Request, payload: MediaFinalizeIn):
 @router.post("/api/v1/media/upload")
 async def upload_media_multipart(request: Request):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    request.app.state.auth.upload_limiter.consume(ctx.user_id)
+    cfg = request.app.state.config
+    max_possible = max(cfg.max_image_bytes, cfg.max_video_bytes)
+    cl = request.headers.get("content-length", "")
+    if cl:
+        try:
+            if int(cl) > max_possible + 1024 * 1024:
+                raise HTTPException(413, "Upload exceeds maximum allowed size")
+        except ValueError:
+            raise HTTPException(400, "Invalid Content-Length header")
+
     form = await request.form()
     file = form.get("file") or form.get("asset")
     if not file:
         raise HTTPException(400, "No file uploaded")
 
     brand_id = form.get("brand_id") or form.get("brand") or None
-    if brand_id:
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            b_id = resolve_owned_brand_id(db, ctx.user_id, str(brand_id), workspace_id=ctx.workspace_id)
-            AuthService.assert_brand_permission(db, ctx, b_id, "edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        b_id = resolve_owned_brand_id(db, ctx.user_id, str(brand_id), workspace_id=ctx.workspace_id) if brand_id else None
+        AuthService.assert_brand_permission(db, ctx, b_id, "edit")
     filename = getattr(file, "filename", "asset.bin") or "asset.bin"
     declared_mime = getattr(file, "content_type", "") or ""
-    data = await file.read()
+    data = await _read_upload_bounded(file, max_possible)
     request.app.state.billing.check_quota(ctx.workspace_id, metric="media_storage_mb", increment=len(data))
-    base_url = str(request.base_url).rstrip("/")
+    base_url = cfg.resolve_base_url(str(request.base_url))
     asset = request.app.state.storage.store_bytes_directly(
         user_id=ctx.user_id,
         workspace_id=ctx.workspace_id,
@@ -175,6 +222,7 @@ async def serve_uploaded_asset(request: Request, filename: str, exp: int = 0, si
             )
             if not owned:
                 raise HTTPException(404, "Uploaded asset not found")
+            AuthService.assert_brand_permission(db, ctx, owned.brand_id, "view")
 
     if not file_path.exists():
         raise HTTPException(404, "Uploaded asset not found")

@@ -93,7 +93,7 @@ async def accept_invitation(request: Request, payload: WorkspaceInviteAcceptIn):
 @router.delete("/invitations/{invite_id}")
 async def revoke_invitation(request: Request, invite_id: str):
     ctx = request.app.state.auth.require_session(request, write=True, capability="manage_team")
-    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id, system_worker=True) as db:
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         inv = (
             db.query(WorkspaceInvitation)
             .filter(

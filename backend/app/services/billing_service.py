@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+from urllib.parse import urlsplit
 import httpx
 from fastapi import HTTPException
 
@@ -197,7 +198,7 @@ class BillingService:
 
     def get_workspace_usage(self, workspace_id: str) -> dict[str, Any]:
         month_key = datetime.now(timezone.utc).strftime("%Y-%m")
-        with self.db.session(workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(workspace_id=workspace_id) as db:
             wks = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not wks:
                 raise HTTPException(404, "Workspace not found")
@@ -352,7 +353,7 @@ class BillingService:
         if not workspace_id:
             return
         month_key = datetime.now(timezone.utc).strftime("%Y-%m")
-        with self.db.session(workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(workspace_id=workspace_id) as db:
             db.add(
                 UsageRecord(
                     workspace_id=workspace_id,
@@ -387,6 +388,11 @@ class BillingService:
         if tier not in PLAN_TIERS or tier == "STARTER":
             raise HTTPException(400, "Choose a paid subscription tier: PRO, AGENCY, or ENTERPRISE")
 
+        for label, u in (("success_url", success_url), ("cancel_url", cancel_url)):
+            parsed = urlsplit((u or "").strip())
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                raise HTTPException(400, f"{label} must be a valid http(s) URL")
+
         if not self.config.stripe_secret_key:
             raise HTTPException(
                 503,
@@ -401,7 +407,7 @@ class BillingService:
                 f"Stripe Price ID is not configured for {tier} tier (STRIPE_PRICE_IDS_JSON).",
             )
 
-        with self.db.session(workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(workspace_id=workspace_id) as db:
             wks = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not wks:
                 raise HTTPException(404, "Workspace not found")

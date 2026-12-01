@@ -1,12 +1,13 @@
 """Publishing, scheduling, calendar, cancellation, and reconciliation endpoints."""
 from __future__ import annotations
 
+from datetime import datetime
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
 from app.models.entities import ContentItem, PublishAttempt, PublishJob
-from app.repositories.base import get_owned, list_owned
-from app.schemas.api import PublishNowIn, RescheduleIn, ScheduleIn
+from app.repositories.base import get_owned, list_owned, resolve_owned_brand_id
+from app.schemas.api import BulkScheduleIn, PublishNowIn, RescheduleIn, ScheduleIn
 from app.security.auth import AuthService
 
 router = APIRouter(prefix="/api/v1", tags=["publishing"])
@@ -20,7 +21,7 @@ def serialize_job(j: PublishJob) -> dict:
         "account_id": j.instagram_account_id,
         "content_id": j.content_id,
         "approved_content_version": j.approved_content_version,
-        "platform": "instagram",
+        "platform": j.platform or "instagram",
         "status": j.status,
         "state": j.status,
         "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
@@ -30,6 +31,7 @@ def serialize_job(j: PublishJob) -> dict:
         "remote_media_id": j.remote_media_id,
         "remote_post_id": j.remote_media_id,
         "permalink": j.permalink,
+        "receipt": j.receipt_json or {},
         "retry_count": j.retry_count,
         "error": j.last_error_message,
         "last_error_code": j.last_error_code,
@@ -57,20 +59,26 @@ async def publish_now(request: Request, payload: PublishNowIn):
         idempotency_key=payload.idempotency_key,
         immediate=True,
     )
-    base_url = str(request.base_url).rstrip("/")
+    base_url = request.app.state.config.resolve_base_url(str(request.base_url))
     results = []
     for j in jobs:
         done = await scheduler.execute_publish_job(j.id, worker_id="api-immediate", base_url=base_url)
         results.append(serialize_job(done))
 
-    any_ok = any(r["status"] == "PUBLISHED" for r in results)
+    ok_count = sum(1 for r in results if r["status"] == "PUBLISHED")
+    all_ok = ok_count == len(results) and ok_count > 0
+    partial_ok = 0 < ok_count < len(results)
+    status_label = "published" if all_ok else ("partial_success" if partial_ok else "error")
     return JSONResponse(
         {
-            "status": "published" if any_ok else "error",
+            "status": status_label,
+            "partial_success": partial_ok,
+            "published_count": ok_count,
+            "total_count": len(results),
             "jobs": results,
             "error": next((r["error"] for r in results if r.get("error")), None),
         },
-        status_code=200 if any_ok else 400,
+        status_code=200 if ok_count > 0 else 400,
     )
 
 
@@ -82,7 +90,8 @@ async def schedule_content(request: Request, content_id: str, payload: ScheduleI
         if not item:
             raise HTTPException(404, "Content not found")
         AuthService.assert_brand_permission(db, ctx, item.brand_id, "publish")
-    jobs = request.app.state.scheduler.schedule_content(
+    scheduler = request.app.state.scheduler
+    jobs = scheduler.schedule_content(
         user_id=ctx.user_id,
         workspace_id=ctx.workspace_id,
         content_id=content_id,
@@ -92,6 +101,7 @@ async def schedule_content(request: Request, content_id: str, payload: ScheduleI
         idempotency_key=payload.idempotency_key,
         immediate=False,
     )
+    await scheduler.enqueue_jobs(jobs)
     return [serialize_job(j) for j in jobs]
 
 
@@ -172,6 +182,7 @@ async def reschedule_job(request: Request, job_id: str, payload: RescheduleIn):
         scheduled_at=payload.scheduled_at,
         tz_name=payload.timezone,
     )
+    await request.app.state.scheduler.enqueue_jobs([job])
     return serialize_job(job)
 
 
@@ -201,3 +212,73 @@ async def reconcile_job(request: Request, job_id: str):
         user_id=ctx.user_id, workspace_id=ctx.workspace_id, job_id=job_id
     )
     return serialize_job(job)
+
+
+@router.post("/jobs/{job_id}/retry")
+async def retry_job(request: Request, job_id: str):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="schedule_publish")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        j = get_owned(db, PublishJob, job_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not j:
+            raise HTTPException(404, "Publish job not found")
+        AuthService.assert_brand_permission(db, ctx, j.brand_id, "publish")
+    job = request.app.state.scheduler.retry_failed_job(
+        user_id=ctx.user_id, workspace_id=ctx.workspace_id, job_id=job_id
+    )
+    await request.app.state.scheduler.enqueue_jobs([job])
+    return serialize_job(job)
+
+
+@router.get("/calendar/conflicts")
+async def calendar_conflicts(
+    request: Request,
+    scheduled_at: datetime,
+    timezone: str = "UTC",
+    brand_id: str | None = None,
+    account_id: str | None = None,
+    window_minutes: int = 60,
+):
+    ctx = request.app.state.auth.require_session(request, write=False)
+    resolved_brand_id = brand_id
+    if brand_id:
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            resolved_brand_id = resolve_owned_brand_id(db, ctx.user_id, brand_id, workspace_id=ctx.workspace_id)
+            AuthService.assert_brand_permission(db, ctx, resolved_brand_id, "view")
+    conflicts = request.app.state.scheduler.detect_conflicts(
+        user_id=ctx.user_id,
+        workspace_id=ctx.workspace_id,
+        scheduled_at=scheduled_at,
+        tz_name=timezone,
+        brand_id=resolved_brand_id,
+        account_ids=[account_id] if account_id else None,
+        window_minutes=max(5, min(window_minutes, 1440)),
+    )
+    if ctx.brand_access_mode == "restricted":
+        allowed = set(ctx.allowed_brand_ids or ())
+        conflicts = [c for c in conflicts if c.get("brand_id") in allowed]
+    return {"has_conflicts": bool(conflicts), "conflicts": conflicts}
+
+
+@router.post("/calendar/bulk-schedule")
+async def bulk_schedule(request: Request, payload: BulkScheduleIn):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="schedule_publish")
+    scheduler = request.app.state.scheduler
+    scheduled_jobs: list[dict] = []
+    for entry in payload.items:
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            item = get_owned(db, ContentItem, entry.content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+            if not item:
+                raise HTTPException(404, f"Content {entry.content_id} not found")
+            AuthService.assert_brand_permission(db, ctx, item.brand_id, "publish")
+        jobs = scheduler.schedule_content(
+            user_id=ctx.user_id,
+            workspace_id=ctx.workspace_id,
+            content_id=entry.content_id,
+            account_ids=entry.account_ids,
+            scheduled_at=entry.scheduled_at,
+            tz_name=entry.timezone or ctx.timezone,
+            immediate=False,
+        )
+        await scheduler.enqueue_jobs(jobs)
+        scheduled_jobs.extend(serialize_job(j) for j in jobs)
+    return {"scheduled_count": len(scheduled_jobs), "jobs": scheduled_jobs}

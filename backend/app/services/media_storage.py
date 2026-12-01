@@ -261,6 +261,14 @@ class MediaStorageService:
             detected = _detect_magic_mime(sample_bytes)
             if not detected:
                 raise HTTPException(400, "Uploaded file failed magic-byte signature validation")
+            norm_declared = (declared_mime or "").split(";")[0].strip().lower()
+            if norm_declared == "image/jpg":
+                norm_declared = "image/jpeg"
+            if norm_declared and norm_declared != detected and not ({norm_declared, detected} <= {"video/mp4", "video/quicktime"}):
+                await asyncio.to_thread(
+                    lambda: sb.storage.from_(self.config.supabase_storage_bucket).remove([object_key])
+                )
+                raise HTTPException(400, f"Uploaded signature ({detected}) does not match declared MIME ({norm_declared})")
             max_allowed = (
                 self.config.max_image_bytes if detected in ALLOWED_IMAGE_TYPES else self.config.max_video_bytes
             )

@@ -5,7 +5,7 @@ from fastapi import APIRouter, HTTPException, Request
 
 from app.models.entities import Approval, ContentItem, ContentQualityScore, ContentVersion
 from app.repositories.base import get_owned, list_owned, resolve_owned_brand_id
-from app.schemas.api import ApprovalDecisionIn, ContentCreateIn, ContentPatchIn
+from app.schemas.api import ApprovalDecisionIn, ContentAssignReviewerIn, ContentCreateIn, ContentPatchIn
 from app.security.auth import AuthService
 
 router = APIRouter(prefix="/api/v1/content", tags=["content-approvals"])
@@ -22,6 +22,10 @@ def serialize_content(item: ContentItem) -> dict:
         "carousel_asset_ids": item.carousel_asset_ids or [],
         "cover_asset_id": item.cover_asset_id,
         "content_type": item.content_type,
+        "category": item.category or "campaign_creative",
+        "template_id": item.template_id,
+        "intended_account_ids": item.intended_account_ids or [],
+        "reviewer_user_id": item.reviewer_user_id,
         "caption": item.caption,
         "hashtags": item.hashtags or [],
         "alt_text": item.alt_text,
@@ -59,10 +63,9 @@ async def list_content(request: Request):
 async def create_content(request: Request, payload: ContentCreateIn):
     ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
     brand_ref = payload.brand_id or payload.brand
-    if brand_ref:
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            b_id = resolve_owned_brand_id(db, ctx.user_id, brand_ref, workspace_id=ctx.workspace_id)
-            AuthService.assert_brand_permission(db, ctx, b_id, "edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        b_id = resolve_owned_brand_id(db, ctx.user_id, brand_ref, workspace_id=ctx.workspace_id) if brand_ref else None
+        AuthService.assert_brand_permission(db, ctx, b_id, "edit")
     media_id = payload.media_asset_id or payload.media_id
     item = request.app.state.approvals.create_content(
         user_id=ctx.user_id,
@@ -73,6 +76,10 @@ async def create_content(request: Request, payload: ContentCreateIn):
         carousel_asset_ids=payload.carousel_asset_ids,
         cover_asset_id=payload.cover_asset_id,
         content_type=payload.content_type,
+        category=payload.category,
+        template_id=payload.template_id,
+        intended_account_ids=payload.intended_account_ids,
+        reviewer_user_id=payload.reviewer_user_id,
         caption=payload.caption,
         hashtags=payload.hashtags,
         alt_text=payload.alt_text,
@@ -106,6 +113,11 @@ async def patch_content(request: Request, content_id: str, payload: ContentPatch
         user_id=ctx.user_id,
         workspace_id=ctx.workspace_id,
         content_id=content_id,
+        content_type=payload.content_type,
+        category=payload.category,
+        template_id=payload.template_id,
+        intended_account_ids=payload.intended_account_ids,
+        reviewer_user_id=payload.reviewer_user_id,
         caption=payload.caption,
         hashtags=payload.hashtags,
         alt_text=payload.alt_text,
@@ -238,3 +250,56 @@ async def reject_content(request: Request, content_id: str, payload: ApprovalDec
         workspace_id=ctx.workspace_id,
     )
     return {"status": "success", "content": serialize_content(item)}
+
+
+@router.post("/{content_id}/request-changes")
+async def request_content_changes(request: Request, content_id: str, payload: ApprovalDecisionIn | None = None):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="approve_reject")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not existing:
+            raise HTTPException(404, "Content not found")
+        AuthService.assert_brand_permission(db, ctx, existing.brand_id, "approve")
+    body = payload or ApprovalDecisionIn()
+    item = request.app.state.approvals.request_changes(
+        user_id=ctx.user_id,
+        actor_user_id=ctx.user_id,
+        actor_role=ctx.workspace_role,
+        content_id=content_id,
+        comment=body.comment or "Revisions requested by reviewer",
+        workspace_id=ctx.workspace_id,
+    )
+    return {"status": "changes_requested", "content": serialize_content(item)}
+
+
+@router.post("/{content_id}/assign-reviewer")
+async def assign_content_reviewer(request: Request, content_id: str, payload: ContentAssignReviewerIn):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not existing:
+            raise HTTPException(404, "Content not found")
+        AuthService.assert_brand_permission(db, ctx, existing.brand_id, "edit")
+    item = request.app.state.approvals.assign_reviewer(
+        user_id=ctx.user_id,
+        workspace_id=ctx.workspace_id,
+        content_id=content_id,
+        reviewer_user_id=payload.reviewer_user_id,
+    )
+    return serialize_content(item)
+
+
+@router.post("/{content_id}/duplicate", status_code=201)
+async def duplicate_content_item(request: Request, content_id: str):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        existing = get_owned(db, ContentItem, content_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not existing:
+            raise HTTPException(404, "Content not found")
+        AuthService.assert_brand_permission(db, ctx, existing.brand_id, "view")
+    item = request.app.state.approvals.duplicate_content(
+        user_id=ctx.user_id,
+        workspace_id=ctx.workspace_id,
+        content_id=content_id,
+    )
+    return serialize_content(item)

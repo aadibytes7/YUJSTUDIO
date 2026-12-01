@@ -37,6 +37,7 @@ from app.models.entities import (
 )
 from app.repositories.base import assert_owned_fk, get_owned, list_owned, resolve_owned_brand_id
 from app.services.approval_service import ApprovalService
+from app.services.social_platforms import PLATFORM_SPECS
 
 GEMINI_INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 GEMINI_MODEL = "gemini-4-hydrogen"
@@ -306,6 +307,15 @@ class MarketingIntelligenceService:
             "logo_asset_id": profile.logo_asset_id if profile else None,
             "content_restrictions": (profile.content_restrictions if profile else "") or "",
             "preferred_language": (profile.preferred_language if profile else "") or "en",
+            "unique_selling_propositions": list(profile.unique_selling_propositions_json or []) if profile else [],
+            "brand_guidelines": (profile.brand_guidelines if profile else "") or "",
+            "positioning": (profile.positioning if profile else "") or "",
+            "customer_personas": list(profile.customer_personas_json or []) if profile else [],
+            "marketing_objectives": list(profile.marketing_objectives_json or []) if profile else [],
+            "geographic_market": (profile.geographic_market if profile else "") or "",
+            "content_preferences": dict(profile.content_preferences_json or {}) if profile else {},
+            "automation_level": int(profile.automation_level) if (profile and profile.automation_level is not None) else 2,
+            "automation_policy": dict(profile.automation_policy_json or {}) if profile else {},
             "recent_captions": recent_captions,
             "profile_configured": bool(profile),
         }
@@ -333,6 +343,15 @@ class MarketingIntelligenceService:
             "logo_asset_id": None,
             "content_restrictions": "",
             "preferred_language": "en",
+            "unique_selling_propositions": [],
+            "brand_guidelines": "",
+            "positioning": "",
+            "customer_personas": [],
+            "marketing_objectives": [],
+            "geographic_market": "",
+            "content_preferences": {},
+            "automation_level": 2,
+            "automation_policy": {},
             "recent_captions": [],
             "profile_configured": False,
         }
@@ -344,12 +363,14 @@ class MarketingIntelligenceService:
             f"Operate EXCLUSIVELY for brand '{brand_ctx['name']}' (slug: {brand_ctx['slug']}). "
             "Never blend identities, competitors, products, or voice from any other brand.\n"
             f"- Identity: {brand_ctx['identity_summary']}\n"
-            f"- Industry: {brand_ctx['industry']}\n"
-            f"- Target Audience: {brand_ctx['target_audience']}\n"
-            f"- Brand Voice: {brand_ctx['brand_voice']}\n"
+            f"- Positioning: {brand_ctx.get('positioning') or 'N/A'}\n"
+            f"- Industry & Geography: {brand_ctx['industry']} | {brand_ctx.get('geographic_market') or 'Global/Regional'}\n"
+            f"- Target Audience & Personas: {brand_ctx['target_audience']} | Personas: {', '.join(brand_ctx.get('customer_personas') or []) or 'General'}\n"
+            f"- Brand Voice & Guidelines: {brand_ctx['brand_voice']} | {brand_ctx.get('brand_guidelines') or ''}\n"
             f"- Tone Guidelines: {brand_ctx['tone_guidelines']}\n"
             f"- Content Pillars: {', '.join(brand_ctx['content_pillars'])}\n"
             f"- Products/Services: {', '.join(brand_ctx['products_services']) or 'N/A'}\n"
+            f"- USPs: {', '.join(brand_ctx.get('unique_selling_propositions') or []) or 'N/A'}\n"
             f"- Competitors (differentiation context only, do not disparage): {', '.join(brand_ctx['competitors']) or 'N/A'}\n"
             f"- Visual Identity & Colors: {brand_ctx['visual_identity']} | Colors: {', '.join(brand_ctx['brand_colors'])}\n"
             f"- Preferred Language: {brand_ctx['preferred_language']}\n"
@@ -693,14 +714,34 @@ class MarketingIntelligenceService:
         if not recommendations:
             recommendations.append("Continue tracking post-level Insights after publishing to calibrate pillar and format balance.")
 
+        obs_count = sum(1 for p in observed_posts if p["reach"] is not None or p["views"] is not None)
+        confidence_level = (
+            "high" if obs_count >= 12 else ("moderate" if obs_count >= 5 else ("low" if obs_count >= 2 else "insufficient"))
+        )
+        data_limitations = []
+        if obs_count < 2:
+            data_limitations.append("Too few published posts with synced platform telemetry (<2) to identify reliable format or timing winners.")
+        if not any(p.get("saved") is not None for p in observed_posts):
+            data_limitations.append("Save metrics unavailable or pending from platform APIs.")
+
+        underperforming = sorted(
+            [p for p in observed_posts if p["reach"] is not None or p["views"] is not None],
+            key=lambda x: ((x.get("reach") or 0) + (x.get("total_interactions") or 0)),
+        )[:3]
+        top_format = format_perf[0]["format"] if (format_perf and obs_count >= 2) else None
+        weakest_format = format_perf[-1]["format"] if (len(format_perf) >= 2 and obs_count >= 2) else None
+
         return {
             "brand_id": owned_brand_id,
             "brand_name": brand_name,
             "window_days": days,
             "sample_size": len(observed_posts),
-            "observed_with_insights": sum(1 for p in observed_posts if p["reach"] is not None or p["views"] is not None),
+            "observed_with_insights": obs_count,
+            "confidence_level": confidence_level,
+            "data_limitations": data_limitations,
             "top_themes": theme_perf[:6],
             "best_formats": format_perf[:4],
+            "underperforming_posts": underperforming,
             "engagement_patterns": {
                 "top_windows": pattern_windows,
                 "save_to_like_signal": "Measured only when Meta Insights reports saved & likes metrics.",
@@ -708,6 +749,12 @@ class MarketingIntelligenceService:
             "content_fatigue": fatigue_signals,
             "repetitive_topics": repetitive_topics[:8],
             "campaign_performance": campaign_perf[:10],
+            "self_improvement": {
+                "formats_to_increase": [top_format] if top_format else [],
+                "formats_to_reduce": [weakest_format] if (weakest_format and weakest_format != top_format) else [],
+                "topics_to_explore": [t["theme"] for t in theme_perf[:3]] if obs_count >= 2 else [],
+                "posting_time_advice": pattern_windows[0]["window"] if pattern_windows and obs_count >= 2 else "Insufficient timing data",
+            },
             "recommendations": recommendations,
             "causal_disclaimer": CAUSAL_DISCLAIMER,
         }
@@ -727,6 +774,7 @@ class MarketingIntelligenceService:
         focus_topic: str | None = None,
         start_date_str: str | None = None,
         count: int | None = None,
+        platforms: list[str] | None = None,
         sync_to_plan: bool = False,
     ) -> dict[str, Any]:
         with self.db.session(user_id, workspace_id=workspace_id) as db:
@@ -741,8 +789,9 @@ class MarketingIntelligenceService:
         learning = self.compute_learning_summary(
             user_id=user_id, workspace_id=workspace_id, brand_id=brand_ctx["id"]
         )
-        item_count = count or (12 if horizon == "monthly" else 5)
+        item_count = count or (20 if horizon == "quarterly" else (12 if horizon in ("monthly", "seasonal", "campaign") else 5))
         start_str = start_date_str or (datetime.now(timezone.utc).date() + timedelta(days=1)).isoformat()
+        target_platforms = [p.lower() for p in (platforms or []) if p.lower() in PLATFORM_SPECS] or ["instagram", "linkedin"]
         try:
             start_dt = date.fromisoformat(start_str)
         except ValueError:
@@ -916,6 +965,29 @@ class MarketingIntelligenceService:
                     "rationale": f"Maintains {brand_ctx['brand_voice']} voice while avoiding repetitive recent topics.",
                 })
 
+        strategy_spec = {
+            "marketing_objective": resolved_obj,
+            "target_audience": {
+                "summary": brand_ctx["target_audience"],
+                "personas": brand_ctx.get("customer_personas") or [],
+                "geographic_market": brand_ctx.get("geographic_market") or "Global/Regional",
+            },
+            "content_pillars": pillars,
+            "campaign_concepts": themes,
+            "recommended_platforms": target_platforms,
+            "content_frequency": {
+                p: ("3-4 posts/week" if p in ("instagram", "facebook") else "2 posts/week")
+                for p in target_platforms
+            },
+            "creative_direction": f"{brand_ctx['visual_identity']} · Voice: {brand_ctx['brand_voice']} · Colors: {', '.join(brand_ctx['brand_colors'])}",
+            "suggested_kpis": ["Save Rate", "Qualified Profile Visits", "Comment Depth", "Reach Consistency"],
+            "expected_outcomes": {
+                "non_guaranteed": True,
+                "summary": f"Directional focus on {resolved_obj} by balancing {len(pillars)} brand pillars without repeating recent topics.",
+            },
+            "measurement_plan": "Sync post & account insights weekly via official platform APIs; track saves, shares, comments, and clicks where supported.",
+        }
+
         editorial_plan_id: str | None = None
         with self.db.session(user_id, workspace_id=workspace_id) as db:
             if sync_to_plan:
@@ -927,7 +999,7 @@ class MarketingIntelligenceService:
                         "campaign_id": campaign_id,
                         "brand": brand_ctx["id"],
                         "brand_slug": brand_ctx["slug"],
-                        "platform": "instagram",
+                        "platform": target_platforms[idx % len(target_platforms)],
                         "topic": item["topic"],
                         "category": item["category"],
                         "pillar": item["pillar"],
@@ -941,10 +1013,12 @@ class MarketingIntelligenceService:
                 plan = EditorialPlan(
                     user_id=user_id,
                     workspace_id=workspace_id,
+                    brand_id=brand_ctx["id"],
                     campaign_id=campaign_id,
                     start_date=start_str,
                     timezone=brand_ctx["timezone"],
                     slots_json=slots,
+                    status="draft",
                 )
                 db.add(plan)
                 db.flush()
@@ -968,6 +1042,7 @@ class MarketingIntelligenceService:
                     "repetitive_topics_avoided": avoid_snippets,
                     "causal_disclaimer": CAUSAL_DISCLAIMER,
                 },
+                strategy_spec_json=strategy_spec,
                 generation_source=source,
                 status="synced_to_plan" if editorial_plan_id else "draft",
             )
@@ -998,6 +1073,7 @@ class MarketingIntelligenceService:
                 "campaign_themes": themes,
                 "items": items_out,
                 "learning_context": strat.learning_context_json,
+                "strategy_spec": strategy_spec,
                 "generation_source": source,
                 "status": strat.status,
                 "human_approval_required": True,
@@ -1338,6 +1414,21 @@ class MarketingIntelligenceService:
                 f"and restrictions ({brand_ctx['content_restrictions'] or 'standard truth-in-marketing'})."
             )
 
+        creative_spec = {
+            "composition": f"Focused focal hierarchy framed for {format_type} safe zones",
+            "color_palette": brand_ctx["brand_colors"],
+            "typography_guidance": "Clean high-contrast sans-serif headline paired with concise subtitle; avoid dense text blocks",
+            "image_generation_prompt": f"Editorial visual for {brand_ctx['name']} showcasing {clean_topic}; palette {colors_desc}; {brand_ctx['visual_identity']}; no text clutter.",
+            "carousel_structure": [s["step"] for s in scene_breakdown] if format_type == "carousel" else [],
+            "video_storyboard": scene_breakdown if format_type in ("reel", "short_form_video", "story") else [],
+            "thumbnail_concept": cover_design_guidance,
+            "platform_dimensions": PLATFORM_SPECS.get("instagram", {}).get("recommended_dimensions", {}),
+            "guideline_evaluation": {
+                "restrictions_respected": len(_find_restriction_hits(caption, brand_ctx["content_restrictions"])) == 0,
+                "voice_aligned": bool(brand_ctx["brand_voice"]),
+            },
+        }
+
         with self.db.session(user_id, workspace_id=workspace_id) as db:
             brief_row = CreativeBrief(
                 user_id=user_id,
@@ -1358,6 +1449,7 @@ class MarketingIntelligenceService:
                 cta=cta,
                 cover_design_guidance=cover_design_guidance,
                 brand_consistency_notes=brand_notes,
+                creative_spec_json=creative_spec,
                 generation_source=source,
             )
             db.add(brief_row)
@@ -1385,6 +1477,7 @@ class MarketingIntelligenceService:
             "cta": cta,
             "cover_design_guidance": cover_design_guidance,
             "brand_consistency_notes": brand_notes,
+            "creative_spec": creative_spec,
             "generation_source": source,
             "human_approval_required": True,
         }
@@ -1571,6 +1664,25 @@ class MarketingIntelligenceService:
             "platform_compatibility": {"score": plat_score, "label": "Platform Compatibility"},
             "factual_accuracy": {"score": fact_score, "label": "Factual Accuracy"},
         }
+        first_line = cap.splitlines()[0] if cap else ""
+        hook_score = 86 if (len(first_line) >= 12 and ("?" in first_line or any(w in first_line.lower() for w in ("how", "why", "3 ", "5 ", "stop", "check", "what")))) else (70 if first_line else 30)
+        words = cap.split()
+        avg_word_len = (sum(len(w) for w in words) / len(words)) if words else 0
+        readability_score = 88 if (10 <= len(words) <= 180 and avg_word_len <= 7.5) else (66 if words else 25)
+        engagement_potential = round((hook_score + cta_score + aud_score) / 3)
+        extended_dimensions = {
+            "brand_alignment": brand_score,
+            "audience_relevance": aud_score,
+            "clarity": clarity_score,
+            "hook_strength": hook_score,
+            "engagement_potential": engagement_potential,
+            "content_originality": orig_score,
+            "readability": readability_score,
+            "cta_quality": cta_score,
+            "platform_suitability": plat_score,
+            "visual_consistency": visual_score,
+            "factual_accuracy": fact_score,
+        }
         overall = round(sum(d["score"] for d in dimensions.values()) / len(dimensions))
         if restriction_hits or plat_score < 50:
             readiness = "blocked"
@@ -1584,6 +1696,7 @@ class MarketingIntelligenceService:
             with self.db.session(user_id, workspace_id=workspace_id) as db:
                 rec = ContentQualityScore(
                     user_id=user_id,
+                    workspace_id=item.workspace_id or workspace_id,
                     brand_id=brand_ctx["id"],
                     content_id=item.id,
                     version_number=item.current_version,
@@ -1607,8 +1720,10 @@ class MarketingIntelligenceService:
             "overall_score": overall,
             "readiness_level": readiness,
             "dimensions": dimensions,
+            "extended_dimensions": extended_dimensions,
             "suggestions": suggestions,
             "restrictions_triggered": restriction_hits,
             "human_approval_required": True,
             "auto_approved": False,
+            "score_disclaimer": "Quality score measures structural, guideline, and readability compliance only; it does not guarantee engagement or reach.",
         }

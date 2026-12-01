@@ -63,6 +63,17 @@ class Config:
     meta_webhook_verify_token: str = ""
     meta_app_secret: str = ""
 
+    # Multi-Platform Official OAuth (Facebook Pages, LinkedIn, YouTube)
+    facebook_app_id: str = ""
+    facebook_app_secret: str = ""
+    facebook_redirect_uri: str = ""
+    linkedin_client_id: str = ""
+    linkedin_client_secret: str = ""
+    linkedin_redirect_uri: str = ""
+    youtube_client_id: str = ""
+    youtube_client_secret: str = ""
+    youtube_redirect_uri: str = ""
+
     # Supabase Storage
     supabase_url: str = ""
     supabase_service_key: str = ""
@@ -73,6 +84,12 @@ class Config:
     gemini_api_key: str = ""
     max_image_bytes: int = 8 * 1024 * 1024
     max_video_bytes: int = 300 * 1024 * 1024
+
+    # Database Migrations, Proxy & Worker Reliability
+    auto_create_tables: bool | None = None
+    trusted_proxies: str = ""
+    worker_heartbeat_ttl_seconds: int = 90
+    stale_job_lock_minutes: int = 10
 
     # SaaS Billing (Stripe) & Plan Overrides
     stripe_secret_key: str = ""
@@ -147,6 +164,29 @@ class Config:
         # Ephemeral deterministic-free dev/demo fallback should be avoided; per-process random for dev if unset
         return os.environ.setdefault("_YUJ_DEV_EPHEMERAL_SESSION_SECRET", os.urandom(32).hex())
 
+    @property
+    def should_auto_create_tables(self) -> bool:
+        if self.auto_create_tables is not None:
+            return self.auto_create_tables
+        if self.resolved_mode == EnvMode.PRODUCTION:
+            return False
+        return self.effective_database_url.startswith("sqlite")
+
+    def resolve_base_url(self, request_base_url: str = "") -> str:
+        if self.public_base_url:
+            return self.public_base_url.rstrip("/")
+        return (request_base_url or "").rstrip("/")
+
+    def platform_capabilities(self) -> dict[str, bool]:
+        return {
+            "instagram": bool(self.instagram_app_id and self.instagram_app_secret),
+            "facebook": bool((self.facebook_app_id or self.instagram_app_id) and (self.facebook_app_secret or self.instagram_app_secret)),
+            "linkedin": bool(self.linkedin_client_id and self.linkedin_client_secret),
+            "youtube": bool(self.youtube_client_id and self.youtube_client_secret),
+            "renderer": bool(self.renderer_base_url),
+            "gemini": bool(self.gemini_api_key),
+        }
+
     @classmethod
     def from_env(cls) -> "Config":
         return cls(
@@ -170,6 +210,15 @@ class Config:
             meta_graph_api_version=os.getenv("META_GRAPH_API_VERSION", "v22.0"),
             meta_webhook_verify_token=os.getenv("META_WEBHOOK_VERIFY_TOKEN", ""),
             meta_app_secret=os.getenv("META_APP_SECRET", "") or os.getenv("INSTAGRAM_APP_SECRET", ""),
+            facebook_app_id=os.getenv("FACEBOOK_APP_ID", "") or os.getenv("META_APP_ID", ""),
+            facebook_app_secret=os.getenv("FACEBOOK_APP_SECRET", "") or os.getenv("META_APP_SECRET", ""),
+            facebook_redirect_uri=os.getenv("FACEBOOK_REDIRECT_URI", ""),
+            linkedin_client_id=os.getenv("LINKEDIN_CLIENT_ID", ""),
+            linkedin_client_secret=os.getenv("LINKEDIN_CLIENT_SECRET", ""),
+            linkedin_redirect_uri=os.getenv("LINKEDIN_REDIRECT_URI", ""),
+            youtube_client_id=os.getenv("YOUTUBE_CLIENT_ID", "") or os.getenv("GOOGLE_CLIENT_ID", ""),
+            youtube_client_secret=os.getenv("YOUTUBE_CLIENT_SECRET", "") or os.getenv("GOOGLE_CLIENT_SECRET", ""),
+            youtube_redirect_uri=os.getenv("YOUTUBE_REDIRECT_URI", ""),
             supabase_url=os.getenv("SUPABASE_URL", ""),
             supabase_service_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_SECRET_KEY", ""),
             supabase_storage_bucket=os.getenv("SUPABASE_STORAGE_BUCKET", "yuj-media-assets"),
@@ -177,6 +226,14 @@ class Config:
             gemini_api_key=os.getenv("GEMINI_API_KEY", ""),
             max_image_bytes=int(os.getenv("MAX_IMAGE_BYTES", str(8 * 1024 * 1024))),
             max_video_bytes=int(os.getenv("MAX_VIDEO_BYTES", str(300 * 1024 * 1024))),
+            auto_create_tables=(
+                _parse_bool(os.getenv("YUJ_AUTO_CREATE_TABLES"))
+                if os.getenv("YUJ_AUTO_CREATE_TABLES")
+                else None
+            ),
+            trusted_proxies=os.getenv("YUJ_TRUSTED_PROXIES", ""),
+            worker_heartbeat_ttl_seconds=int(os.getenv("WORKER_HEARTBEAT_TTL_SECONDS", "90")),
+            stale_job_lock_minutes=int(os.getenv("STALE_JOB_LOCK_MINUTES", "10")),
             stripe_secret_key=os.getenv("STRIPE_SECRET_KEY", ""),
             stripe_webhook_secret=os.getenv("STRIPE_WEBHOOK_SECRET", ""),
             stripe_price_ids_json=os.getenv("STRIPE_PRICE_IDS_JSON", ""),
@@ -220,9 +277,14 @@ class Config:
                 if p.scheme not in ("http", "https") or not p.netloc or p.path not in ("", "/"):
                     raise ValueError("YUJ_CONSOLE_ORIGIN must be an explicit browser origin, e.g. https://studio.example.org")
 
+        if self.public_base_url:
+            valid_upstream(self.public_base_url, self.allow_http_upstream or self.resolved_mode != EnvMode.PRODUCTION)
+
         if self.resolved_mode == EnvMode.PRODUCTION:
             if len(self.session_secret) < 32:
                 raise ValueError("PRODUCTION mode requires YUJ_SESSION_SECRET >= 32 characters")
+            if self.console_password and len(self.console_password) < 12:
+                raise ValueError("PRODUCTION mode requires YUJ_CONSOLE_PASSWORD >= 12 characters when configured")
             if not self.token_encryption_keys:
                 raise ValueError("PRODUCTION mode requires TOKEN_ENCRYPTION_KEYS")
             if not self.console_origin:
@@ -231,6 +293,10 @@ class Config:
                 raise ValueError("PRODUCTION mode requires YUJ_COOKIE_SECURE=true")
             if not self.database_url or self.database_url.startswith("sqlite"):
                 raise ValueError("PRODUCTION mode requires a PostgreSQL DATABASE_URL")
+            if not self.redis_url:
+                raise ValueError("PRODUCTION mode requires REDIS_URL")
+            if self.allow_http_upstream:
+                raise ValueError("PRODUCTION mode forbids YUJ_ALLOW_HTTP_UPSTREAM=true")
 
 
 Settings = Config

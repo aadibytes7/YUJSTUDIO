@@ -213,7 +213,7 @@ function observeAppView() {
     }
 
     const ses = await getSession().catch(() => null);
-    window.__yujSyncAuth(ses?.csrf || '', cfg.mode, !!ses?.authenticated);
+    window.__yujSyncAuth(ses?.csrf || '', cfg.mode, !!ses?.authenticated, ses?.workspace_id || '');
     if (!ses?.authenticated) return;
 
     const heading = appView.querySelector('.page-heading .eyebrow')?.textContent || '';

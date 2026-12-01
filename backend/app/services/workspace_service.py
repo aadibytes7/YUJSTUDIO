@@ -28,6 +28,7 @@ from app.models.entities import (
     PublishJob,
     User,
     UserSession,
+    WorkerHeartbeat,
     Workspace,
     WorkspaceInvitation,
     WorkspaceMember,
@@ -75,7 +76,7 @@ class WorkspaceService:
         }
 
     def list_user_workspaces(self, user_id: str) -> list[dict[str, Any]]:
-        with self.db.session(user_id, system_worker=True) as db:
+        with self.db.session(user_id) as db:
             rows = (
                 db.query(Workspace, WorkspaceMember)
                 .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
@@ -104,7 +105,7 @@ class WorkspaceService:
         base_slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:50] or "workspace"
         slug = f"{base_slug}-{secrets.token_hex(4)}"
 
-        with self.db.session(user_id, system_worker=True) as db:
+        with self.db.session(user_id) as db:
             user = db.query(User).filter(User.id == user_id).first()
             if not user:
                 raise HTTPException(404, "User not found")
@@ -152,7 +153,7 @@ class WorkspaceService:
             return self.serialize_workspace(wks, member)
 
     def switch_workspace(self, *, user_id: str, session_id: str, target_workspace_id: str) -> dict[str, Any]:
-        with self.db.session(user_id, system_worker=True) as db:
+        with self.db.session(user_id, workspace_id=target_workspace_id) as db:
             row = (
                 db.query(Workspace, WorkspaceMember)
                 .join(WorkspaceMember, WorkspaceMember.workspace_id == Workspace.id)
@@ -182,7 +183,7 @@ class WorkspaceService:
             return self.serialize_workspace(wks, member)
 
     def list_members_and_invitations(self, workspace_id: str) -> dict[str, Any]:
-        with self.db.session(workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(workspace_id=workspace_id) as db:
             members = (
                 db.query(WorkspaceMember, User)
                 .join(User, User.id == WorkspaceMember.user_id)
@@ -265,7 +266,7 @@ class WorkspaceService:
         raw_token = secrets.token_urlsafe(32)
         expires_at = datetime.now(timezone.utc) + timedelta(days=7)
 
-        with self.db.session(actor_user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(actor_user_id, workspace_id=workspace_id) as db:
             valid_brands: list[str] = []
             for bid in allowed_brand_ids or []:
                 b = db.query(Brand).filter(Brand.id == bid, Brand.workspace_id == workspace_id).first()
@@ -391,7 +392,7 @@ class WorkspaceService:
         brand_access_mode: str | None = None,
         brand_permissions: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
-        with self.db.session(actor_user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(actor_user_id, workspace_id=workspace_id) as db:
             member = (
                 db.query(WorkspaceMember)
                 .filter(
@@ -477,12 +478,17 @@ class WorkspaceService:
         content_ids: list[str] | None = None,
         allow_decision: bool = True,
         expires_hours: int = 168,
+        brand_access_mode: str = "all",
+        allowed_brand_ids: tuple[str, ...] = (),
     ) -> dict[str, Any]:
         self.billing.check_quota(workspace_id, metric="brands", increment=0, feature="client_review_links")
         raw_token = f"crl_{secrets.token_urlsafe(24)}"
         exp = datetime.now(timezone.utc) + timedelta(hours=max(1, min(720, expires_hours)))
 
-        with self.db.session(actor_user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(actor_user_id, workspace_id=workspace_id) as db:
+            if brand_access_mode == "restricted":
+                if not brand_id or brand_id not in allowed_brand_ids:
+                    raise HTTPException(403, "Access denied for this brand")
             if brand_id:
                 b = db.query(Brand).filter(Brand.id == brand_id, Brand.workspace_id == workspace_id).first()
                 if not b:
@@ -492,6 +498,8 @@ class WorkspaceService:
                 c = db.query(ContentItem).filter(ContentItem.id == cid, ContentItem.workspace_id == workspace_id).first()
                 if not c:
                     raise HTTPException(404, f"Content {cid} not found in workspace")
+                if brand_access_mode == "restricted" and c.brand_id not in allowed_brand_ids:
+                    raise HTTPException(403, f"Access denied for content {cid} brand")
                 valid_cids.append(c.id)
 
             link = ClientReviewLink(
@@ -730,7 +738,7 @@ class WorkspaceService:
     # ADMIN MONITORING, AUDIT, PRIVACY, EXPORT & DELETION
     # ------------------------------------------------------------------
     def get_admin_audit_data(self, workspace_id: str, limit: int = 100) -> dict[str, Any]:
-        with self.db.session(workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(workspace_id=workspace_id) as db:
             logs = (
                 db.query(AuditLog)
                 .filter(AuditLog.workspace_id == workspace_id)
@@ -775,7 +783,61 @@ class WorkspaceService:
                 if "instagram" in row.action or "oauth" in row.action or row.resource_type == "instagram_account"
             ]
             reauth_accounts = [a.id for a in accounts if a.status in ("reauth_required", "revoked")]
+            now = datetime.now(timezone.utc)
+            expiring_threshold = now + timedelta(days=7)
+            expiring_accounts = [
+                a.id
+                for a in accounts
+                if a.status == "connected"
+                and a.token_expires_at is not None
+                and (a.token_expires_at.replace(tzinfo=timezone.utc) if a.token_expires_at.tzinfo is None else a.token_expires_at) <= expiring_threshold
+            ]
+            stale_cutoff = now - timedelta(minutes=self.config.stale_job_lock_minutes)
+            pending_jobs = [j.id for j in jobs if j.status == "SCHEDULED"]
+            published_jobs = [j.id for j in jobs if j.status == "PUBLISHED"]
             failed_jobs = [j.id for j in jobs if j.status in ("FAILED", "DEAD_LETTER", "UNCERTAIN")]
+            uncertain_jobs = [j.id for j in jobs if j.status == "UNCERTAIN"]
+            stale_jobs = [
+                j.id
+                for j in jobs
+                if j.status in ("PROCESSING", "PUBLISHING")
+                and (j.locked_at is None or (j.locked_at.replace(tzinfo=timezone.utc) if j.locked_at.tzinfo is None else j.locked_at) < stale_cutoff)
+            ]
+            completed_count = len(published_jobs) + len(failed_jobs)
+            success_rate = round((len(published_jobs) / completed_count) * 100, 1) if completed_count else None
+            latest_sync = (
+                db.query(InsightsSnapshot.synced_at)
+                .filter(InsightsSnapshot.workspace_id == workspace_id)
+                .order_by(InsightsSnapshot.synced_at.desc())
+                .first()
+            )
+            hb = (
+                db.query(WorkerHeartbeat)
+                .order_by(WorkerHeartbeat.last_heartbeat_at.desc())
+                .first()
+            )
+            hb_cutoff = now - timedelta(seconds=self.config.worker_heartbeat_ttl_seconds)
+            worker_status = "not_started"
+            worker_last_hb = None
+            if hb and hb.last_heartbeat_at:
+                last_hb = hb.last_heartbeat_at.replace(tzinfo=timezone.utc) if hb.last_heartbeat_at.tzinfo is None else hb.last_heartbeat_at
+                worker_last_hb = last_hb.isoformat()
+                worker_status = "ok" if (hb.status == "running" and last_hb >= hb_cutoff) else "stale"
+
+            alerts: list[dict[str, str]] = []
+            if worker_status == "stale":
+                alerts.append({"code": "worker_inactive", "severity": "danger", "message": "Background worker heartbeat is stale."})
+            if len(failed_jobs) >= 3:
+                alerts.append({"code": "repeated_publishing_failures", "severity": "danger", "message": f"{len(failed_jobs)} publishing jobs failed or require attention."})
+            if reauth_accounts:
+                alerts.append({"code": "expired_social_accounts", "severity": "warning", "message": f"{len(reauth_accounts)} social account(s) require reconnection."})
+            if expiring_accounts:
+                alerts.append({"code": "expiring_tokens", "severity": "warning", "message": f"{len(expiring_accounts)} social token(s) expire within 7 days."})
+            if uncertain_jobs:
+                alerts.append({"code": "unresolved_publication_states", "severity": "warning", "message": f"{len(uncertain_jobs)} job(s) in UNCERTAIN state require reconciliation."})
+            if len(pending_jobs) >= 25:
+                alerts.append({"code": "queue_backlog", "severity": "warning", "message": f"{len(pending_jobs)} scheduled jobs pending in queue."})
+
             return {
                 "audit_logs": [
                     {
@@ -808,12 +870,22 @@ class WorkspaceService:
                 "monitoring": {
                     "accounts_total": len(accounts),
                     "accounts_needing_reauth": len(reauth_accounts),
+                    "expiring_tokens_count": len(expiring_accounts),
+                    "pending_jobs": len(pending_jobs),
+                    "published_jobs": len(published_jobs),
+                    "stale_jobs": len(stale_jobs),
+                    "uncertain_jobs": len(uncertain_jobs),
                     "failed_or_uncertain_jobs": len(failed_jobs),
+                    "publishing_success_rate": success_rate,
+                    "last_sync_at": latest_sync[0].isoformat() if latest_sync and latest_sync[0] else None,
+                    "worker_status": worker_status,
+                    "worker_last_heartbeat_at": worker_last_hb,
+                    "alerts": alerts,
                 },
             }
 
     def export_workspace_data(self, *, user_id: str, workspace_id: str, role: str) -> dict[str, Any]:
-        with self.db.session(user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(user_id, workspace_id=workspace_id) as db:
             user = db.query(User).filter(User.id == user_id).first()
             wks = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not wks:
@@ -874,7 +946,7 @@ class WorkspaceService:
     def delete_workspace(self, *, workspace_id: str, actor_user_id: str, actor_role: str) -> dict[str, str]:
         if normalize_role(actor_role) != "OWNER":
             raise HTTPException(403, "Only workspace OWNER can delete a workspace")
-        with self.db.session(actor_user_id, workspace_id=workspace_id, system_worker=True) as db:
+        with self.db.session(actor_user_id, workspace_id=workspace_id) as db:
             wks = db.query(Workspace).filter(Workspace.id == workspace_id).first()
             if not wks:
                 raise HTTPException(404, "Workspace not found")
@@ -888,7 +960,7 @@ class WorkspaceService:
             return {"status": "deleted", "workspace_id": workspace_id}
 
     def delete_user_account(self, *, user_id: str, password: str | None = None, confirm_phrase: str | None = None) -> dict[str, Any]:
-        with self.db.session(user_id, system_worker=True) as db:
+        with self.db.session(user_id) as db:
             user = db.query(User).filter(User.id == user_id).first()
             if not user:
                 raise HTTPException(404, "User not found")
@@ -922,6 +994,7 @@ class WorkspaceService:
                     deleted_wks.append(wks.id)
                     db.delete(wks)
 
+            db.flush()
             db.query(UserSession).filter(UserSession.user_id == user_id).delete()
             db.delete(user)
             db.flush()

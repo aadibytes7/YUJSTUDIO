@@ -4,11 +4,17 @@ from __future__ import annotations
 import hashlib
 import hmac
 import io
+import json
 import re
 import secrets
+import shutil
+import subprocess
 import time
 from pathlib import Path
 from PIL import Image
+
+# Protect Pillow against decompression bombs (40 MP ceiling)
+Image.MAX_IMAGE_PIXELS = 40_000_000
 
 ALLOWED_IMAGE_TYPES: dict[str, str] = {
     "image/jpeg": "jpg",
@@ -97,21 +103,27 @@ def validate_media_bytes(
     if detected_mime in ALLOWED_IMAGE_TYPES:
         if len(data) > max_image_bytes:
             raise MediaValidationError(f"Image exceeds max size limit ({max_image_bytes // (1024 * 1024)} MB)")
+        expected_pil_formats = {
+            "image/jpeg": "JPEG",
+            "image/png": "PNG",
+            "image/webp": "WEBP",
+        }
         try:
             with Image.open(io.BytesIO(data)) as img:
                 img.verify()
             with Image.open(io.BytesIO(data)) as img2:
+                img_format = (img2.format or "").upper()
                 width, height = img2.size
         except Exception as exc:
             raise MediaValidationError("Corrupted or invalid image file") from exc
 
+        if img_format != expected_pil_formats.get(detected_mime):
+            raise MediaValidationError("Image container format does not match magic signature")
         if width < 320 or height < 320:
             raise MediaValidationError("Instagram requires image width and height >= 320px")
         aspect = width / height
-        if aspect < 0.75 or aspect > 2.0:
-            # 4:5 (0.8) to 1.91:1; allow tiny margin, Stories can be 9:16 (0.5625)
-            if aspect < 0.5 or aspect > 2.0:
-                raise MediaValidationError("Unsupported image aspect ratio for Instagram publishing")
+        if aspect < 0.5 or aspect > 2.0:
+            raise MediaValidationError("Unsupported image aspect ratio for Instagram publishing")
         return {
             "media_kind": "image",
             "mime_type": detected_mime,
@@ -150,3 +162,42 @@ def verify_local_media_signature(secret: str, filename: str, exp: int, sig: str)
         return False
     expected = hmac.new(secret.encode("utf-8"), f"{filename}:{exp}".encode("utf-8"), hashlib.sha256).hexdigest()
     return hmac.compare_digest(expected, sig or "")
+
+
+def inspect_video_with_ffprobe(path: Path) -> dict:
+    """Inspect video codec, dimensions, and duration via ffprobe when available."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if not ffprobe_bin:
+        return {"ffprobe_available": False}
+    try:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "quiet",
+                "-print_format",
+                "json",
+                "-show_format",
+                "-show_streams",
+                str(path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            return {"ffprobe_available": True, "error": "ffprobe_failed"}
+        info = json.loads(proc.stdout)
+        v_stream = next((s for s in info.get("streams", []) if s.get("codec_type") == "video"), {})
+        fmt = info.get("format", {})
+        duration_raw = v_stream.get("duration") or fmt.get("duration")
+        return {
+            "ffprobe_available": True,
+            "codec": v_stream.get("codec_name"),
+            "width": int(v_stream["width"]) if v_stream.get("width") else None,
+            "height": int(v_stream["height"]) if v_stream.get("height") else None,
+            "duration_seconds": round(float(duration_raw), 2) if duration_raw else None,
+        }
+    except Exception:
+        return {"ffprobe_available": True, "error": "ffprobe_exception"}

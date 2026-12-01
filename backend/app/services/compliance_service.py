@@ -82,7 +82,7 @@ class ComplianceService:
                 )
             )
 
-        prefix = (base_url or self.config.public_base_url or "").rstrip("/")
+        prefix = self.config.resolve_base_url(base_url)
         status_url = f"{prefix}/deletion-status?code={confirmation_code}"
         return {"url": status_url, "confirmation_code": confirmation_code}
 
