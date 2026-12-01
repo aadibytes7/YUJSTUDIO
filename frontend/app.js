@@ -146,7 +146,8 @@ const rid = prefix => `${prefix}-${crypto.randomUUID().slice(0, 12)}`;
 const env = {
   mode: 'demo',
   socialConfigured: false,
-  rendererConfigured: false
+  rendererConfigured: false,
+  platformCapabilities: {}
 };
 
 const state = {
@@ -156,7 +157,8 @@ const state = {
   pulseLoading: false,
   pulseError: null,
   perfPeriod: '30', // '7' | '30' | '90'
-  perfPlatform: 'all', // 'all' | 'instagram' | 'facebook' | 'linkedin' | 'tiktok' | 'youtube'
+  perfPlatform: 'all', // 'all' | 'instagram' | 'facebook' | 'linkedin' | 'youtube'
+  perfBrand: 'all',
   perfCampaign: '', // campaign id or '' for all
   perfLoading: false,
   perfError: null,
@@ -942,7 +944,7 @@ async function gatewayFetch(path, options = {}) {
   if (options.body && !(options.body instanceof FormData)) {
     headers['Content-Type'] = 'application/json';
   }
-  if (options.method && options.method !== 'GET' && typeof state !== 'undefined' && state.csrf) {
+  if (options.method && options.method.toUpperCase() !== 'GET' && options.method.toUpperCase() !== 'HEAD' && typeof state !== 'undefined' && state.csrf) {
     headers['X-CSRF-Token'] = state.csrf;
   }
   const isAuthBootstrap = /^\/api\/(?:config|session|login|logout|auth\/)/.test(path);
@@ -1006,6 +1008,7 @@ const service = (path, options = {}) => gatewayFetch('/api/social' + path, optio
 // --------------------------------------------------------------------------
 async function boot() {
   hydrateIcons();
+  { const av = $('appView'); if (av && !String(av.innerHTML || '').trim()) av.innerHTML = ccOverviewSkeleton(); }
   
   // Theme initialization
   try {
@@ -1030,6 +1033,7 @@ async function boot() {
         env.mode = v.mode === 'live' ? 'live' : 'demo';
         env.socialConfigured = !!v.social_configured;
         env.rendererConfigured = !!v.renderer_configured;
+        env.platformCapabilities = v.platform_capabilities || {};
       }
     }
   } catch {}
@@ -1177,6 +1181,11 @@ async function refreshAll(quiet = false) {
           const s = String(c.status || 'draft').toLowerCase();
           return { ...c, status: s === 'in_review' ? 'draft' : s };
         });
+      }
+      if (!isDemo()) {
+        try {
+          state.creativeCapabilities = await gatewayFetch('/api/v1/creative/status');
+        } catch {}
       }
       if (Array.isArray(state.jobs)) {
         state.jobs = state.jobs.map(j => ({
@@ -1817,6 +1826,7 @@ function render() {
     reviews: renderReviews,
     calendar: renderCalendar,
     analytics: renderAnalytics,
+    intelligence: renderIntelligence,
     operations: renderOperations,
     settings: renderSettings
   };
@@ -1829,6 +1839,7 @@ function render() {
     reviews: 'Review Queue',
     calendar: 'Publishing Calendar',
     analytics: 'Performance',
+    intelligence: 'AI Intelligence',
     operations: 'Pipeline Health',
     settings: 'Connections & Settings'
   };
@@ -1868,8 +1879,18 @@ function render() {
 
   const appView = $('appView');
   if (appView) {
+    const intro = ccMotion.lastPage !== state.page;
+    ccMotion.lastPage = state.page;
     appView.innerHTML = (pages[state.page] || renderOverview)();
     hydrateIcons(appView);
+    if (appView.classList) {
+      appView.classList.remove('cc-intro');
+      if (intro && !ccReducedMotion()) {
+        void appView.offsetWidth;
+        appView.classList.add('cc-intro');
+      }
+    }
+    ccEnhance(appView);
   }
 
   if (typeof document !== 'undefined') {
@@ -2115,129 +2136,97 @@ function getAggregatedAnalytics() {
 
 function renderPulseChart() {
   const analytics = getAggregatedAnalytics();
-  const pts = analytics.timeSeries || [];
+  const pts = ccPulseSeriesData(analytics.timeSeries || []);
+  if (!state.pulseSeries) state.pulseSeries = { reach: true, views: true, eng: false };
 
   if (state.pulseLoading) {
-    return `
-      <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:200px; gap:12px; color:var(--text-dim);">
-        <div style="width:28px; height:28px; border:2.5px solid #232C3A; border-top-color:#FF873E; border-radius:50%; animation:spin 0.8s linear infinite;"></div>
-        <span style="font-size:13px;">Fetching real-time operations telemetry...</span>
-      </div>
-    `;
+    return `<div class="cc-plot" aria-busy="true" aria-label="Loading telemetry"><div class="cc-skel" style="height:220px;border-radius:12px"></div></div>`;
   }
 
   if (state.pulseError) {
     return `
-      <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:200px; gap:10px; color:#F15B66; text-align:center; padding:16px;">
-        <span style="font-size:14px; font-weight:600;">${e(state.pulseError)}</span>
-        <button class="btn btn-sm btn-subtle" data-action="refresh">${icon('refresh')} Retry Connection</button>
-      </div>
-    `;
+      <div class="cc-empty-chart" role="alert">
+        <div class="cc-empty-copy">
+          <strong style="color:#F7C25C">Telemetry could not be loaded</strong>
+          <span>${e(state.pulseError)}</span>
+          <div class="cc-empty-actions"><button class="btn btn-sm btn-subtle" data-action="refresh">${icon('refresh')} Retry</button></div>
+        </div>
+      </div>`;
   }
 
   if (pts.length === 0) {
+    const noAcc = !state.accounts.length;
+    const anyPublished = state.jobs.some(j => j.status === 'published');
+    const copy = noAcc
+      ? { t: 'Connect an account to start measuring', s: 'Reach and engagement appear here once a connected account has published posts.', a: `<button class="btn btn-sm btn-primary" data-action="navigate" data-target="settings">${icon('link')} Open connections</button>` }
+      : anyPublished
+        ? { t: 'Waiting for metrics from Meta', s: `Posts are published but no reach or views were reported for the last ${state.pulsePeriod || 30} days. Metrics usually arrive within a day of publishing.`, a: `<button class="btn btn-sm btn-subtle" data-action="refresh">${icon('refresh')} Check again</button>` }
+        : { t: 'No published posts in this window yet', s: `Publish your first post and its reach and engagement will chart here. Window: last ${state.pulsePeriod || 30} days.`, a: `<button class="btn btn-sm btn-primary" data-action="navigate" data-target="planner">${icon('calendar')} Plan content</button> <button class="btn btn-sm btn-subtle" data-action="navigate" data-target="calendar">Open calendar</button>` };
     return `
-      <div style="display:flex; flex-direction:column; align-items:center; justify-content:center; height:200px; gap:8px; color:var(--text-dim); text-align:center; padding:20px;">
-        <span style="font-size:14px; font-weight:600; color:var(--text);">No Telemetry Recorded</span>
-        <span style="font-size:13px; max-width:440px;">No performance records observed for the selected ${state.pulsePeriod || 30}-day window. New posts will show reach and views once published and measured.</span>
-      </div>
-    `;
+      <div class="cc-empty-chart">
+        <svg viewBox="0 0 1000 300" preserveAspectRatio="none" aria-hidden="true">
+          ${[20, 97, 173].map(y => `<line x1="60" y1="${y}" x2="970" y2="${y}" stroke="#263449" stroke-dasharray="3,5"/>`).join('')}
+          <line x1="60" y1="250" x2="970" y2="250" stroke="#263449"/>
+        </svg>
+        <div class="cc-empty-copy"><strong>${e(copy.t)}</strong><span>${e(copy.s)}</span><div class="cc-empty-actions">${copy.a}</div></div>
+      </div>`;
   }
 
-  const maxReach = Math.max(...pts.map(p => Number(p.reach) || 0), 0);
-  const maxViews = Math.max(...pts.map(p => Number(p.views) || 0), 0);
-  const peak = Math.max(maxReach, maxViews, 100);
+  const vis = state.pulseSeries;
+  const active = CC_SERIES.filter(s => vis[s.key] && pts.some(p => p[s.key] != null));
+  if (!active.length) {
+    return `<div class="cc-empty-chart"><div class="cc-empty-copy"><strong>Select a series</strong><span>Turn on Reach, Views or Engagement above to draw the chart.</span></div></div>`;
+  }
+
+  const peak = Math.max(...active.flatMap(s => pts.map(p => Number(p[s.key]) || 0)), 10);
   const factor = Math.pow(10, Math.floor(Math.log10(peak)));
   const maxVal = Math.ceil((peak * 1.15) / factor) * factor;
+  const fmt = v => v >= 1000 ? (v / 1000).toFixed(v % 1000 === 0 ? 0 : 1) + 'k' : String(Math.round(v));
+  const yTicks = [1, 0.66, 0.33, 0].map((f, i) => ({ label: fmt(Math.round(maxVal * f)), y: Math.round(20 + i * 76.67) }));
 
-  const yTicks = [
-    { val: maxVal, label: maxVal >= 1000 ? (maxVal / 1000).toFixed(maxVal % 1000 === 0 ? 0 : 1) + 'k' : String(maxVal), y: 20 },
-    { val: Math.round(maxVal * 0.66), label: Math.round(maxVal * 0.66) >= 1000 ? (Math.round(maxVal * 0.66) / 1000).toFixed(1) + 'k' : String(Math.round(maxVal * 0.66)), y: 70 },
-    { val: Math.round(maxVal * 0.33), label: Math.round(maxVal * 0.33) >= 1000 ? (Math.round(maxVal * 0.33) / 1000).toFixed(1) + 'k' : String(Math.round(maxVal * 0.33)), y: 120 },
-    { val: 0, label: '0', y: 170 }
-  ];
-
-  const plotLeft = 60;
-  const plotRight = 970;
-  const plotWidth = plotRight - plotLeft;
-  const baseY = 170;
-  const topY = 20;
-  const plotHeight = baseY - topY;
-
+  const plotLeft = 60, plotRight = 970, baseY = 250, topY = 20;
+  const plotWidth = plotRight - plotLeft, plotHeight = baseY - topY;
   const coords = pts.map((p, i) => {
     const x = pts.length === 1 ? (plotLeft + plotRight) / 2 : plotLeft + (i / (pts.length - 1)) * plotWidth;
-    const yReach = baseY - ((Number(p.reach) || 0) / maxVal) * plotHeight;
-    const yViews = baseY - ((Number(p.views) || 0) / maxVal) * plotHeight;
-    return { ...p, x, yReach, yViews, index: i };
+    const ys = {};
+    CC_SERIES.forEach(s => { ys[s.key] = p[s.key] != null ? baseY - (Number(p[s.key]) / maxVal) * plotHeight : null; });
+    return { ...p, x, ys, index: i };
   });
-
-  const reachLine = coords.length === 1 ? `M ${coords[0].x - 20} ${coords[0].yReach} L ${coords[0].x + 20} ${coords[0].yReach}` : makeSvgPath(coords.map(c => [c.x, c.yReach]));
-  const viewsLine = coords.length === 1 ? `M ${coords[0].x - 20} ${coords[0].yViews} L ${coords[0].x + 20} ${coords[0].yViews}` : makeSvgPath(coords.map(c => [c.x, c.yViews]));
-
-  const reachArea = coords.length === 1
-    ? `M ${coords[0].x - 20} ${coords[0].yReach} L ${coords[0].x + 20} ${coords[0].yReach} L ${coords[0].x + 20} ${baseY} L ${coords[0].x - 20} ${baseY} Z`
-    : `${reachLine} L ${coords[coords.length - 1].x} ${baseY} L ${coords[0].x} ${baseY} Z`;
-  const viewsArea = coords.length === 1
-    ? `M ${coords[0].x - 20} ${coords[0].yViews} L ${coords[0].x + 20} ${coords[0].yViews} L ${coords[0].x + 20} ${baseY} L ${coords[0].x - 20} ${baseY} Z`
-    : `${viewsLine} L ${coords[coords.length - 1].x} ${baseY} L ${coords[0].x} ${baseY} Z`;
+  const pathFor = key => {
+    const list = coords.filter(c => c.ys[key] != null);
+    if (!list.length) return { line: '', area: '' };
+    if (list.length === 1) { const c = list[0]; return { line: `M ${c.x - 20} ${c.ys[key]} L ${c.x + 20} ${c.ys[key]}`, area: '' }; }
+    const line = makeSvgPath(list.map(c => [c.x, c.ys[key]]));
+    return { line, area: `${line} L ${list[list.length - 1].x} ${baseY} L ${list[0].x} ${baseY} Z` };
+  };
 
   const activeIdx = (state.pulseHoverIndex != null && state.pulseHoverIndex >= 0 && state.pulseHoverIndex < coords.length)
-    ? state.pulseHoverIndex
-    : Math.max(0, coords.length - 2);
-  const activePt = coords[activeIdx] || coords[0];
-  const tooltipLeftPct = Math.max(12, Math.min(88, (activePt.x / 1000) * 100));
+    ? state.pulseHoverIndex : Math.max(0, coords.length - 1);
+  const ap = coords[activeIdx];
+  const topPoint = Math.min(...active.map(s => ap.ys[s.key]).filter(v => v != null));
+  const dataAttrs = c => `data-index="${c.index}" data-date="${e(c.date)}" data-reach="${c.reach ?? ''}" data-views="${c.views ?? ''}" data-eng="${c.eng ?? ''}" data-x="${c.x}" data-y="${Math.min(...active.map(s => c.ys[s.key]).filter(v => v != null))}"`;
+  const label = c => `${c.date}: ${active.map(s => `${s.label.toLowerCase()} ${formatNumber(Number(c[s.key]))}`).join(', ')}`;
 
   return `
-    <div class="pulse-tooltip-box" id="pulseTooltipBox" style="left:${tooltipLeftPct}%; top:${Math.max(12, Math.min(activePt.yReach, activePt.yViews) - 48)}px; transform:translateX(-50%); transition:left 0.15s ease, top 0.15s ease;">
-      <div class="pulse-tooltip-date" id="pulseTooltipDate">${e(activePt.date)}</div>
-      <div class="pulse-tooltip-row"><span class="legend-bullet" style="background:#FF873E;"></span> Reach: <b id="pulseTooltipReach">${formatNumber(activePt.reach)}</b></div>
-      <div class="pulse-tooltip-row"><span class="legend-bullet" style="background:#27C7C1;"></span> Views: <b id="pulseTooltipViews">${formatNumber(activePt.views)}</b></div>
-    </div>
-
-    <svg viewBox="0 0 1000 200" preserveAspectRatio="none" style="width:100%; height:100%; overflow:visible;">
-      <defs>
-        <linearGradient id="pulseGradOrange" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#FF873E" stop-opacity="0.30" />
-          <stop offset="100%" stop-color="#FF873E" stop-opacity="0.0" />
-        </linearGradient>
-        <linearGradient id="pulseGradTeal" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#27C7C1" stop-opacity="0.25" />
-          <stop offset="100%" stop-color="#27C7C1" stop-opacity="0.0" />
-        </linearGradient>
-        <filter id="glowOrange" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="3" result="blur" />
-          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-        <filter id="glowTeal" x="-20%" y="-20%" width="140%" height="140%">
-          <feGaussianBlur stdDeviation="3" result="blur" />
-          <feMerge><feMergeNode in="blur" /><feMergeNode in="SourceGraphic" /></feMerge>
-        </filter>
-      </defs>
-
-      ${yTicks.map(t => `
-        <line x1="${plotLeft}" y1="${t.y}" x2="${plotRight}" y2="${t.y}" stroke="#232C3A" stroke-dasharray="${t.y === baseY ? 'none' : '3,3'}" />
-        <text x="${plotLeft - 15}" y="${t.y + 4}" fill="#818D9D" font-size="11" text-anchor="end">${e(t.label)}</text>
-      `).join('')}
-
-      ${coords.map(c => `
-        <text x="${c.x}" y="194" fill="#818D9D" font-size="11" text-anchor="middle">${e(c.date)}</text>
-      `).join('')}
-
-      <path d="${reachArea}" fill="url(#pulseGradOrange)" />
-      <path d="${viewsArea}" fill="url(#pulseGradTeal)" />
-
-      <path d="${reachLine}" fill="none" stroke="#FF873E" stroke-width="2.6" filter="url(#glowOrange)" />
-      <path d="${viewsLine}" fill="none" stroke="#27C7C1" stroke-width="2.6" filter="url(#glowTeal)" />
-
-      ${coords.map((c, i) => `
-        <g class="pulse-point-group" data-action="pulse-hover-point" data-index="${i}" data-date="${e(c.date)}" data-reach="${c.reach}" data-views="${c.views}" data-x="${c.x}" data-y="${Math.min(c.yReach, c.yViews)}" style="cursor:pointer;">
-          <circle cx="${c.x}" cy="${c.yReach}" r="${i === activeIdx ? '6' : '4'}" fill="${i === activeIdx ? '#FF873E' : '#0B0E13'}" stroke="#FF873E" stroke-width="${i === activeIdx ? '3' : '2.5'}" />
-          <circle cx="${c.x}" cy="${c.yViews}" r="${i === activeIdx ? '6' : '4'}" fill="${i === activeIdx ? '#27C7C1' : '#0B0E13'}" stroke="#27C7C1" stroke-width="${i === activeIdx ? '3' : '2.5'}" />
-          <rect x="${c.x - 24}" y="10" width="48" height="170" fill="transparent" />
-        </g>
-      `).join('')}
-    </svg>
-  `;
+    <div class="cc-plot">
+      <div class="pulse-tooltip-box" id="pulseTooltipBox" style="left:${Math.max(9, Math.min(91, ap.x / 10))}%; top:${Math.max(4, topPoint / 3)}%;">
+        <div class="pulse-tooltip-date cc-mono" id="pulseTooltipDate">${e(ap.date)}</div>
+        <div id="pulseTooltipRows">${ccPulseTipRows({ reach: ap.reach ?? '', views: ap.views ?? '', eng: ap.eng ?? '' })}</div>
+      </div>
+      <svg viewBox="0 0 1000 300" role="group" aria-label="Marketing performance over time. Use Tab to move between data points.">
+        <defs>${active.map(s => `<linearGradient id="ccGrad-${s.key}" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" style="stop-color:${s.color}" stop-opacity="0.22"/><stop offset="100%" style="stop-color:${s.color}" stop-opacity="0"/></linearGradient>`).join('')}</defs>
+        ${yTicks.map(t => `
+          <line x1="${plotLeft}" y1="${t.y}" x2="${plotRight}" y2="${t.y}" stroke="#263449" stroke-dasharray="${t.y === baseY ? 'none' : '3,5'}"/>
+          <text x="${plotLeft - 14}" y="${t.y + 4}" fill="#7C8CA3" font-size="11" text-anchor="end" font-family="JetBrains Mono, monospace">${e(t.label)}</text>`).join('')}
+        ${coords.map(c => `<text x="${c.x}" y="278" fill="#7C8CA3" font-size="11" text-anchor="middle" font-family="JetBrains Mono, monospace">${e(c.date)}</text>`).join('')}
+        ${active.map(s => { const p = pathFor(s.key); return `${p.area ? `<path d="${p.area}" fill="url(#ccGrad-${s.key})"/>` : ''}<path class="cc-line ${s.cls}" d="${p.line}"/>`; }).join('')}
+        ${coords.map(c => `
+          <g class="pulse-point-group ${c.index === activeIdx ? 'is-active' : ''}" data-action="pulse-hover-point" ${dataAttrs(c)} tabindex="0" role="button" aria-label="${e(label(c))}" style="cursor:pointer;">
+            ${active.map(s => c.ys[s.key] != null ? `<circle class="${s.cls}" cx="${c.x}" cy="${c.ys[s.key]}"/>` : '').join('')}
+            <rect x="${c.x - 24}" y="10" width="48" height="250" fill="transparent"/>
+          </g>`).join('')}
+      </svg>
+    </div>`;
 }
 
 function renderPerformanceTrendChart(analytics) {
@@ -2352,9 +2341,382 @@ function renderPerformanceTrendChart(analytics) {
   `;
 }
 
+// --------------------------------------------------------------------------
+// COMMAND CENTER KIT — small, pure presentational helpers for the dashboard.
+// Every figure is derived from `state` (real data). Nothing here invents values.
+// --------------------------------------------------------------------------
+const ccMotion = { lastPage: null, kpi: new Map(), io: null };
+const CC_PLATFORM_LABEL = { instagram: 'Instagram', facebook: 'Facebook', linkedin: 'LinkedIn', youtube: 'YouTube', tiktok: 'TikTok', twitter: 'X' };
+const CC_DAY = 86400000;
+
+function ccReducedMotion() {
+  return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+const ccTs = v => { const t = v ? new Date(v).getTime() : NaN; return Number.isFinite(t) ? t : null; };
+
+/** Last-7-day flow of a list by timestamp. Returns null when no item carries a usable timestamp. */
+function ccFlow(list, getTs) {
+  const now = Date.now();
+  const stamps = (list || []).map(getTs).map(ccTs).filter(t => t !== null);
+  if (!stamps.length) return null;
+  const buckets = Array(7).fill(0);
+  let cur = 0, prev = 0;
+  stamps.forEach(t => {
+    const age = now - t;
+    if (age >= 0 && age < 7 * CC_DAY) { cur++; buckets[6 - Math.floor(age / CC_DAY)]++; }
+    else if (age >= 7 * CC_DAY && age < 14 * CC_DAY) prev++;
+  });
+  return { cur, prev, buckets };
+}
+
+/** Next-7-day load of scheduled items (forward-looking). */
+function ccAhead(list, getTs) {
+  const start = new Date(); start.setHours(0, 0, 0, 0);
+  const buckets = Array(7).fill(0);
+  let total = 0;
+  (list || []).forEach(item => {
+    const t = ccTs(getTs(item));
+    if (t === null) return;
+    const idx = Math.floor((t - start.getTime()) / CC_DAY);
+    if (idx >= 0 && idx < 7) { buckets[idx]++; total++; }
+  });
+  return { total, buckets };
+}
+
+function ccSpark(buckets, color) {
+  if (!buckets || !buckets.some(v => v > 0)) {
+    return `<svg class="cmd-kpi-spark" viewBox="0 0 48 18" fill="none" aria-hidden="true"><path d="M2 9 H46" stroke="${color}" stroke-opacity=".5" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="3 3"/></svg>`;
+  }
+  const max = Math.max(...buckets, 1);
+  const pts = buckets.map((v, i) => [2 + (i / (buckets.length - 1)) * 44, 16 - (v / max) * 13]);
+  return `<svg class="cmd-kpi-spark" viewBox="0 0 48 18" fill="none" aria-hidden="true"><path d="${makeSvgPath(pts)}" stroke="${color}" stroke-width="1.8" stroke-linecap="round"/></svg>`;
+}
+
+function ccRing(num, den, color, ic) {
+  const pct = den > 0 ? Math.max(0, Math.min(1, num / den)) : 0;
+  const r = 24, circ = +(2 * Math.PI * r).toFixed(2), off = +(circ * (1 - pct)).toFixed(2);
+  return `
+    <div class="cmd-kpi-ring-wrap" data-ring-pct="${Math.round(pct * 100)}">
+      <svg class="cmd-kpi-ring-svg" viewBox="0 0 58 58" aria-hidden="true">
+        <circle class="track" cx="29" cy="29" r="${r}" fill="none" stroke-width="4.5" />
+        <circle class="cmd-kpi-ring-fg" cx="29" cy="29" r="${r}" fill="none" stroke="${color}" stroke-width="4.5"
+          stroke-linecap="round" style="--circ:${circ};--off:${off}" />
+      </svg>
+      <div class="cmd-kpi-icon" style="color:${color};">${icon(ic)}</div>
+    </div>`;
+}
+
+function ccTrend(flow, noun) {
+  if (!flow) return `<span class="cc-trend">No history yet</span>`;
+  const dir = flow.cur > flow.prev ? 'up' : flow.cur < flow.prev ? 'down' : 'flat';
+  const arrow = dir === 'up' ? '<path d="M12 19V5M5 12l7-7 7 7"/>' : dir === 'down' ? '<path d="M12 5v14M19 12l-7 7-7-7"/>' : '<path d="M5 12h14"/>';
+  const title = `${flow.cur} ${noun} in the last 7 days, ${flow.prev} in the 7 days before`;
+  return `<span class="cc-trend ${dir}" title="${e(title)}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${arrow}</svg>${flow.cur} ${e(noun)} · 7d</span>`;
+}
+
+function ccKpiCard({ key, page, title, value, color, ring, ic, flowHtml, spark, label }) {
+  return `
+    <div class="cmd-kpi-card" style="--kpi:${color};" data-action="navigate" data-target="${page}" role="button" tabindex="0" aria-label="${e(label)}">
+      ${ring}
+      <div class="cmd-kpi-body">
+        <div class="cmd-kpi-title">${e(title)}</div>
+        <div class="cmd-kpi-num"><span data-count="${value}" data-count-key="${key}">${formatNumber(value)}</span></div>
+        <div class="cmd-kpi-trend">${flowHtml}${spark}</div>
+      </div>
+    </div>`;
+}
+
+/** Orbital radar of connected platforms. Live nodes = platforms with at least one ready account. */
+function ccRadar(accounts, caps, status) {
+  const by = new Map();
+  (accounts || []).forEach(a => {
+    const p = String(a?.platform || '').toLowerCase();
+    if (!p) return;
+    const v = by.get(p) || { total: 0, ready: 0 };
+    v.total++; if (a.ready) v.ready++;
+    by.set(p, v);
+  });
+  const capKeys = Object.keys(caps || {}).map(k => k.toLowerCase());
+  const platforms = [...new Set(['instagram', 'facebook', 'linkedin', ...by.keys(), ...capKeys])].filter(p => icons[p]);
+  const totalAcc = (accounts || []).length;
+  const readyAcc = (accounts || []).filter(a => a?.ready).length;
+  const n = platforms.length;
+  const phase = p => `-${((Date.now() / 1000) % p).toFixed(1)}s`;
+  const radii = [104, 142];
+  const groups = [[], []];
+  const links = [];
+  platforms.forEach((p, i) => {
+    const ring = i % 2, ang = (-90 + (i * 360) / n + ring * 25) * Math.PI / 180;
+    const x = +(180 + radii[ring] * Math.cos(ang)).toFixed(1), y = +(180 + radii[ring] * Math.sin(ang)).toFixed(1);
+    const info = by.get(p) || { total: 0, ready: 0 };
+    const live = info.ready > 0;
+    links.push(`<line class="link ${live ? '' : 'is-idle'}" x1="180" y1="180" x2="${x}" y2="${y}"/>`);
+    groups[ring].push(`
+      <g transform="translate(${x} ${y})" class="${live ? 'is-live' : 'is-idle'}">
+        <g class="${ring ? 'counter-b' : 'counter-a'}" style="animation-delay:${phase(ring ? 140 : 90)}">
+          <title>${e(CC_PLATFORM_LABEL[p] || p)}: ${info.total ? `${info.ready} of ${info.total} account(s) ready` : 'no account connected'}</title>
+          <circle class="node-bg" r="19"/>
+          <g class="node-icon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" transform="translate(-9 -9) scale(.75)">${icons[p]}</g>
+          ${info.total ? `<circle class="node-badge" cx="14" cy="-14" r="8"/><text class="node-count" x="14" y="-11">${info.total}</text>` : ''}
+        </g>
+      </g>`);
+  });
+  const label = platforms.map(p => `${CC_PLATFORM_LABEL[p] || p}: ${(by.get(p)?.ready) || 0} of ${(by.get(p)?.total) || 0} accounts ready`).join('; ');
+  const caption = totalAcc
+    ? `${readyAcc} of ${totalAcc} account${totalAcc === 1 ? '' : 's'} ready · Manage connections`
+    : 'No accounts connected · Connect an account';
+  return `
+    <div class="cc-radar">
+      <svg viewBox="0 0 360 360" role="img" aria-label="Connected platforms radar. ${e(label)}">
+        <defs>
+          <radialGradient id="ccSweepGrad" cx="180" cy="180" r="150" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#00E5C0" stop-opacity="0"/><stop offset="1" stop-color="#00E5C0" stop-opacity=".16"/>
+          </radialGradient>
+          <radialGradient id="ccCoreGrad"><stop offset="0" stop-color="#FF762E" stop-opacity=".55"/><stop offset="1" stop-color="#FF762E" stop-opacity="0"/></radialGradient>
+        </defs>
+        <circle class="ring solid" cx="180" cy="180" r="168"/>
+        <circle class="ring" cx="180" cy="180" r="142"/>
+        <circle class="ring" cx="180" cy="180" r="104"/>
+        <circle class="ring solid" cx="180" cy="180" r="66"/>
+        ${[0, 90, 180, 270].map(a => `<line class="tick" x1="180" y1="${180 - 172}" x2="180" y2="${180 - 164}" transform="rotate(${a} 180 180)"/>`).join('')}
+        <g class="sweep" style="animation-delay:${phase(9)}">
+          <path d="M180 180 L180 30 A150 150 0 0 1 257.1 50.7 Z" fill="url(#ccSweepGrad)"/>
+          <line x1="180" y1="180" x2="180" y2="30" stroke="#00E5C0" stroke-opacity=".45" stroke-width="1.2"/>
+        </g>
+        <g>${links.join('')}</g>
+        <g class="orbit-a" style="animation-delay:${phase(90)}">${groups[0].join('')}</g>
+        <g class="orbit-b" style="animation-delay:${phase(140)}">${groups[1].join('')}</g>
+        <circle cx="180" cy="180" r="52" fill="url(#ccCoreGrad)"/>
+        <circle class="core-disc" cx="180" cy="180" r="30" stroke="#FF762E" stroke-width="1.5"/>
+        <text class="core-label" x="180" y="190">Y</text>
+      </svg>
+      <button type="button" class="cc-radar-caption" data-action="navigate" data-target="settings">${e(caption)}</button>
+    </div>`;
+}
+
+function ccSystemStatus(failedCount) {
+  if (isDemo()) return { cls: 'is-demo', text: 'Preview workspace' };
+  if (failedCount > 0) return { cls: 'is-warn', text: `${failedCount} item${failedCount === 1 ? '' : 's'} need attention` };
+  return { cls: '', text: 'YUJ Intelligence online' };
+}
+
+function ccStatusChip(failedCount) {
+  const s = ccSystemStatus(failedCount);
+  return `<span class="cc-status-chip ${s.cls}" role="status"><i aria-hidden="true"></i>${e(s.text)}</span>`;
+}
+
+function ccHourLabel(h) { const x = ((h % 24) + 24) % 24; return `${x % 12 === 0 ? 12 : x % 12} ${x < 12 ? 'AM' : 'PM'}`; }
+
+/** Best 2-hour posting window from measured posts. Returns null unless the sample is large enough. */
+function ccBestWindow(posts) {
+  const rows = [];
+  (posts || []).forEach(p => {
+    const t = ccTs(p.published_at);
+    if (t === null) return;
+    const eng = ['likes', 'comments', 'saved', 'shares'].reduce((a, k) => a + (Number(p[k]) || 0), 0);
+    const base = Number(p.views) || Number(p.reach) || 0;
+    if (base <= 0) return;
+    rows.push({ slot: Math.floor(new Date(t).getHours() / 2) * 2, rate: eng / base });
+  });
+  if (rows.length < 5) return { enough: false, have: rows.length };
+  const slots = new Map();
+  rows.forEach(r => { const v = slots.get(r.slot) || { n: 0, sum: 0 }; v.n++; v.sum += r.rate; slots.set(r.slot, v); });
+  let best = null;
+  slots.forEach((v, slot) => { if (v.n >= 2 && (!best || v.sum / v.n > best.avg)) best = { slot, n: v.n, avg: v.sum / v.n }; });
+  if (!best) return { enough: false, have: rows.length };
+  return { enough: true, label: `${ccHourLabel(best.slot)}–${ccHourLabel(best.slot + 2)}`, n: best.n, total: rows.length, avgPct: (best.avg * 100).toFixed(1) };
+}
+
+/** Rule-based, evidence-backed insights computed locally from workspace data. */
+function ccBuildInsights() {
+  const out = [];
+  const drafts = state.content.filter(c => c.status === 'draft');
+  const changes = state.content.filter(c => c.status === 'changes_requested');
+  const failed = state.ops?.failed_jobs ?? state.jobs.filter(j => ['failed', 'uncertain', 'dead_letter'].includes(j.status)).length;
+  const readyAcc = state.accounts.filter(a => a?.ready).length;
+  const scheduledJobs = state.jobs.filter(j => ['scheduled', 'retry'].includes(j.status));
+  const scheduledIds = new Set(state.jobs.filter(j => !['failed', 'dead_letter', 'cancelled'].includes(j.status)).map(j => j.content_id));
+  const approvedUnscheduled = state.content.filter(c => c.status === 'approved' && !scheduledIds.has(c.id));
+  const ahead = ccAhead(scheduledJobs, j => j.run_at || j.scheduled_at);
+  const analytics = getAggregatedAnalytics();
+
+  if (!state.accounts.length) out.push({ id: 'connect', p: 95, c: 'var(--yuj-orange)', ic: 'link', title: 'Connect a social account to start publishing', body: 'Nothing can be scheduled until at least one account is connected and ready.', evidence: 'Accounts connected: 0', page: 'settings', cta: 'Open connections' });
+  if (failed > 0) out.push({ id: 'failed', p: 100, c: '#F7C25C', ic: 'alert', title: `${failed} post${failed === 1 ? '' : 's'} need${failed === 1 ? 's' : ''} attention`, body: 'These publishing jobs failed or ended in an uncertain state. Check the pipeline before retrying.', evidence: 'Source: publishing jobs', page: 'operations', cta: 'Inspect pipeline' });
+  if (drafts.length) {
+    const oldest = drafts.map(d => ccTs(d.created_at)).filter(Boolean).sort((a, b) => a - b)[0];
+    out.push({ id: 'drafts', p: 90, c: 'var(--yuj-orange)', ic: 'gavel', title: `${drafts.length} draft${drafts.length === 1 ? ' is' : 's are'} waiting for your approval`, body: oldest ? `The oldest has been waiting ${timeAgo(new Date(oldest).toISOString()).replace(' ago', '')}. Nothing publishes until you approve it.` : 'Nothing publishes until you approve it.', evidence: `Review queue: ${drafts.length}`, page: 'reviews', cta: 'Open review queue' });
+  }
+  if (changes.length) out.push({ id: 'changes', p: 70, c: 'var(--yuj-purple)', ic: 'edit', title: `${changes.length} piece${changes.length === 1 ? '' : 's'} need${changes.length === 1 ? 's' : ''} revisions`, body: 'Reviewers asked for changes before approval.', evidence: `Status: changes requested`, page: 'reviews', cta: 'Review feedback' });
+  if (approvedUnscheduled.length) out.push({ id: 'unscheduled', p: 80, c: 'var(--yuj-cyan)', ic: 'calendar', title: `${approvedUnscheduled.length} approved post${approvedUnscheduled.length === 1 ? ' has' : 's have'} no publish time`, body: 'Approved content is ready but not on the calendar yet.', evidence: `Approved, unscheduled: ${approvedUnscheduled.length}`, page: 'calendar', cta: 'Schedule posts' });
+  if (readyAcc && state.jobs.some(j => j.status === 'published') && ahead.total === 0 && !scheduledJobs.length) out.push({ id: 'gap', p: 55, c: 'var(--yuj-cyan)', ic: 'clock', title: 'Nothing is scheduled for the next 7 days', body: 'Plan the next batch to keep your publishing rhythm.', evidence: 'Scheduled in next 7 days: 0', page: 'planner', cta: 'Plan content' });
+  if (!state.campaigns.some(c => c.status === 'active') && state.accounts.length) out.push({ id: 'campaign', p: 60, c: 'var(--yuj-cyan)', ic: 'megaphone', title: 'No campaign is active', body: 'Activate or create a campaign to give new content a goal.', evidence: `Campaigns: ${state.campaigns.length}`, page: 'campaigns', cta: 'Open campaigns' });
+
+  const win = ccBestWindow(state.insights?.posts);
+  if (win.enough) out.push({ id: 'window', p: 50, c: 'var(--yuj-cyan)', ic: 'zap', title: `Your best engagement window so far is ${win.label}`, body: 'Posts published in this window earned the highest average engagement rate. This is a pattern in past posts, not a guarantee.', evidence: `${win.n} of ${win.total} measured posts · avg ${win.avgPct}% engagement`, page: 'analytics', cta: 'View performance' });
+  else if (state.insights?.posts?.length) out.push({ id: 'window-wait', p: 15, c: 'var(--yuj-text-2)', ic: 'clock', title: 'Timing insights need more measured posts', body: 'Posting-time patterns appear once at least 5 published posts have reach and engagement data.', evidence: `Measured posts: ${win.have} of 5`, page: 'analytics', cta: 'View performance' });
+
+  const plat = (analytics.platformBreakdown || []).filter(p => p.reach > 0).sort((a, b) => b.reach - a.reach);
+  if (plat.length >= 2) out.push({ id: 'platform', p: 40, c: 'var(--yuj-purple)', ic: 'chart', title: `${CC_PLATFORM_LABEL[plat[0].platform] || plat[0].platform} drives ${plat[0].percentage}% of observed reach`, body: 'Share of reach across measured posts in the selected period.', evidence: `${plat[0].posts} post${plat[0].posts === 1 ? '' : 's'} · ${formatNumber(plat[0].reach)} reach`, page: 'analytics', cta: 'Compare platforms' });
+
+  return out.sort((a, b) => b.p - a.p);
+}
+
+function ccCopilot(insights, loading) {
+  const head = (tag) => `<div class="cc-panel-head"><div class="cc-panel-title" id="ccCopilotTitle">${icon('sparkles')} YUJ AI Copilot</div>${tag}</div>`;
+  if (loading) return `<section class="cc-panel" aria-busy="true">${head('')}<div class="cc-skel" style="height:46px;margin-bottom:10px"></div><div class="cc-skel" style="height:14px;width:80%;margin-bottom:8px"></div><div class="cc-skel" style="height:14px;width:55%"></div></section>`;
+  if (!insights.length) {
+    return `<section class="cc-panel" aria-labelledby="ccCopilotTitle">${head('')}
+      <div class="cc-empty-mini"><strong>No actions needed right now</strong><span>Insights appear here as drafts, jobs and measured posts come in.</span></div>
+      <div class="cc-foot">Computed from your workspace data.</div></section>`;
+  }
+  const [lead, ...rest] = insights;
+  return `
+    <section class="cc-panel cc-copilot" aria-labelledby="ccCopilotTitle">
+      ${head(`<span class="cc-tag">${insights.length} insight${insights.length === 1 ? '' : 's'}</span>`)}
+      <div class="cc-copilot-lead" style="--c:${lead.c}">
+        <div class="cc-copilot-icon" aria-hidden="true">${icon(lead.ic)}</div>
+        <div>
+          <h4>${e(lead.title)}</h4>
+          <p>${e(lead.body)}</p>
+          <div class="cc-evidence">${e(lead.evidence)}</div>
+          <button type="button" class="cc-action" data-action="navigate" data-target="${lead.page}">${e(lead.cta)} ${icon('arrow')}</button>
+        </div>
+      </div>
+      ${rest.length ? `<div class="cc-insight-list">${rest.slice(0, 3).map(r => `
+        <button type="button" class="cc-insight-row" style="--c:${r.c}" data-action="navigate" data-target="${r.page}">
+          <i aria-hidden="true"></i><span><b>${e(r.title)}</b><small>${e(r.evidence)}</small></span><span aria-hidden="true">${icon('arrow')}</span>
+        </button>`).join('')}</div>` : ''}
+      <div class="cc-foot">Computed from your workspace data. No external model is called.</div>
+    </section>`;
+}
+
+const CC_STATUS_COLOR = { draft: 'var(--yuj-orange)', approved: 'var(--yuj-cyan)', published: '#35D69A', changes_requested: '#F7C25C', scheduled: 'var(--yuj-purple)' };
+
+function ccActivity(loading) {
+  const items = [...state.content].sort((a, b) => (ccTs(b.created_at) || 0) - (ccTs(a.created_at) || 0));
+  const inFlight = state.production.filter(p => ['queued', 'waiting_import', 'dispatched', 'retry', 'rendering', 'accepted'].includes(p.status)).length;
+  const live = inFlight > 0 ? `<span class="cc-tag cc-live-tag">Live · ${inFlight} rendering</span>` : '';
+  const head = `<div class="cc-panel-head"><div class="cc-panel-title">${icon('layers')} Campaign Activity</div>${live}</div>`;
+  if (loading) return `<section class="cc-panel" aria-busy="true">${head}<div class="cc-feed-strip">${Array(5).fill('<div class="cc-skel" style="aspect-ratio:1"></div>').join('')}</div></section>`;
+  if (!items.length) {
+    return `<section class="cc-panel">${head}<div class="cc-empty-mini"><strong>No creatives yet</strong><span>Drafts and renders appear here as they are created.</span>
+      <button type="button" class="btn btn-sm btn-subtle" data-action="navigate" data-target="creative">Open Creative Lab</button></div></section>`;
+  }
+  const shown = items.slice(0, items.length > 5 ? 4 : 5);
+  const more = items.length - shown.length;
+  const tiles = shown.map(c => {
+    const url = previewUrl(c);
+    const camp = state.campaigns.find(x => x.id === c.campaign_id);
+    const name = camp?.name || brandName(c.brand) || 'Creative';
+    const status = String(c.status || 'draft').replaceAll('_', ' ');
+    const plat = c.platform === 'facebook' ? 'facebook' : c.platform === 'linkedin' ? 'linkedin' : 'instagram';
+    return `<button type="button" class="cc-tile" data-action="open-review" data-id="${e(c.id)}" style="--c:${CC_STATUS_COLOR[c.status] || 'var(--yuj-text-2)'}" aria-label="${e(`${name}, ${status}. Open review`)}" title="${e(`${name} · ${status}`)}">
+      <span class="cc-fallback" aria-hidden="true">${icon(plat)}</span>
+      ${url ? `<img src="${e(url)}" alt="${e(c.alt_text || trunc(c.caption || name, 80))}" loading="lazy" onerror="this.remove()" />` : ''}
+      <span class="cc-dot" aria-hidden="true"></span></button>`;
+  }).join('');
+  const moreTile = more > 0 ? `<button type="button" class="cc-tile" data-action="navigate" data-target="reviews" aria-label="${more} more creatives"><span class="cc-more">+${more}</span></button>` : '';
+  const events = (Array.isArray(state.ops?.recent_activities) && state.ops.recent_activities.length ? state.ops.recent_activities : (state.auditData?.audit_logs || [])).slice(0, 3);
+  return `
+    <section class="cc-panel" aria-label="Campaign activity">
+      ${head}
+      <div class="cc-feed-strip">${tiles}${moreTile}</div>
+      ${events.length ? `<ul class="cc-events">${events.map(ev => `<li><span>${e(String(ev.action || ev.event_type || 'activity').replaceAll('_', ' '))}</span><time>${e(timeAgo(ev.created_at || ev.timestamp))}</time></li>`).join('')}</ul>` : ''}
+    </section>`;
+}
+
+function ccOverviewSkeleton() {
+  return `
+    <div aria-busy="true" aria-label="Loading Command Center">
+      <div class="cc-skel" style="height:230px;border-radius:16px;margin-bottom:20px"></div>
+      <div class="cc-skel-grid cc-skel-kpis">${Array(4).fill('<div class="cc-skel" style="height:96px;border-radius:14px"></div>').join('')}</div>
+      <div class="cc-skel-grid cc-skel-main"><div class="cc-skel" style="height:340px;border-radius:14px"></div>
+        <div class="cc-skel-grid"><div class="cc-skel" style="height:200px;border-radius:14px"></div><div class="cc-skel" style="height:140px;border-radius:14px"></div></div></div>
+    </div>`;
+}
+
+/** Post-render enhancement: animated counters + pause the radar when off-screen. */
+function ccEnhance(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  root.querySelectorAll('[data-count]').forEach(el => {
+    const key = el.dataset.countKey || '';
+    const to = Number(el.dataset.count);
+    const from = ccMotion.kpi.has(key) ? ccMotion.kpi.get(key) : 0;
+    ccMotion.kpi.set(key, to);
+    if (ccReducedMotion() || from === to || typeof requestAnimationFrame !== 'function' || !Number.isFinite(to)) return;
+    const t0 = performance.now(), dur = 700;
+    el.textContent = formatNumber(from);
+    const step = now => {
+      const p = Math.min(1, (now - t0) / dur);
+      el.textContent = formatNumber(Math.round(from + (to - from) * (1 - Math.pow(1 - p, 3))));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+  if (typeof IntersectionObserver === 'function') {
+    const radar = root.querySelector('.cc-radar');
+    if (ccMotion.io) ccMotion.io.disconnect();
+    if (radar) {
+      ccMotion.io = new IntersectionObserver(entries => entries.forEach(en => radar.classList.toggle('is-paused', !en.isIntersecting)));
+      ccMotion.io.observe(radar);
+    }
+  }
+}
+
+function ccShowPulsePoint(g) {
+  if (!g || !g.dataset || typeof document === 'undefined') return;
+  const tip = $('pulseTooltipBox');
+  if (!tip) return;
+  const x = parseFloat(g.dataset.x), y = parseFloat(g.dataset.y);
+  tip.style.left = `${Math.max(9, Math.min(91, x / 10))}%`;
+  tip.style.top = `${Math.max(4, y / 3)}%`;
+  const dt = $('pulseTooltipDate'); if (dt) dt.textContent = g.dataset.date;
+  const rows = $('pulseTooltipRows');
+  if (rows) rows.innerHTML = ccPulseTipRows(g.dataset);
+  document.querySelectorAll('.pulse-point-group.is-active').forEach(n => n.classList.remove('is-active'));
+  g.classList.add('is-active');
+  state.pulseHoverIndex = Number(g.dataset.index);
+}
+
+const CC_SERIES = [
+  { key: 'reach', label: 'Reach', color: 'var(--yuj-orange)', cls: 'cc-s-reach' },
+  { key: 'views', label: 'Views', color: 'var(--yuj-cyan)', cls: 'cc-s-views' },
+  { key: 'eng', label: 'Engagement', color: 'var(--yuj-purple)', cls: 'cc-s-eng' }
+];
+
+function ccPulseTipRows(d) {
+  const vis = state.pulseSeries || {};
+  return CC_SERIES.filter(s => vis[s.key] && d[s.key] !== undefined && d[s.key] !== '').map(s =>
+    `<div class="pulse-tooltip-row"><span class="legend-bullet" style="background:${s.color};"></span> ${s.label}: <b>${formatNumber(Number(d[s.key]))}</b></div>`).join('');
+}
+
+function ccPulseSeriesData(pts) {
+  return pts.map(p => {
+    const parts = ['likes', 'comments', 'saved', 'shares'].map(k => p[k]);
+    const eng = p.engagements != null ? Number(p.engagements) : (parts.some(v => v != null) ? parts.reduce((a, v) => a + (Number(v) || 0), 0) : null);
+    return { ...p, eng, reach: p.reach != null ? Number(p.reach) : null, views: p.views != null ? Number(p.views) : null };
+  });
+}
+
+function ccPulseLegend() {
+  const pts = ccPulseSeriesData(getAggregatedAnalytics().timeSeries || []);
+  if (!pts.length) return '';
+  if (!state.pulseSeries) state.pulseSeries = { reach: true, views: true, eng: false };
+  return `<div class="cc-legend" role="group" aria-label="Chart series">${CC_SERIES.map(s => {
+    const has = pts.some(p => p[s.key] != null);
+    return `<button type="button" class="cc-legend-btn" style="--c:${s.color}" data-action="pulse-toggle-series" data-series="${s.key}" aria-pressed="${has && state.pulseSeries[s.key] ? 'true' : 'false'}" ${has ? '' : 'disabled title="No data reported for this metric"'}><i></i>${s.label}</button>`;
+  }).join('')}</div>`;
+}
+
 function renderOverview() {
   const active = state.campaigns.filter(c => c.status === 'active').length;
+  const totalBrandsCount = state.ops.total_brands ?? (state.brands?.length || getKnownBrands().length);
+  const connectedAccCount = state.ops.accounts_connected ?? state.accounts.filter(a => a.ready).length;
   const drafts = state.content.filter(c => c.status === 'draft').length;
+  const changesReqCount = state.content.filter(c => c.status === 'changes_requested').length;
+  const publishedCount = state.ops.published ?? state.jobs.filter(j => j.status === 'published').length;
+  const failedCount = state.ops.failed_jobs ?? state.jobs.filter(j => ['failed', 'uncertain', 'dead_letter'].includes(j.status)).length;
   const inQueue = state.production.filter(p => ['queued', 'waiting_import', 'dispatched', 'retry', 'rendering', 'accepted'].includes(p.status)).length;
   const scheduled = state.jobs.filter(j => ['scheduled', 'retry'].includes(j.status)).length;
   const totalSlots = state.plans.reduce((acc, p) => acc + (p.slots ? p.slots.length : 0), 0);
@@ -2378,123 +2740,101 @@ function renderOverview() {
   const featuredThumb = (featuredDraft ? previewUrl(featuredDraft) : null) || (env.mode === 'demo' ? 'assets/engine15-sample.png' : '');
   const pendingDecisions = draftsList.slice(0, 3);
 
-  // Mini sparklines for KPI command cards
-  const sparklineUp = (color) => `
-    <svg class="cmd-kpi-spark" viewBox="0 0 48 18" fill="none">
-      <path d="M2 15 C 10 14, 18 10, 24 11 C 30 12, 38 4, 46 3" stroke="${color}" stroke-width="2" stroke-linecap="round"/>
-    </svg>
-  `;
-  const sparklineFlat = (color) => `
-    <svg class="cmd-kpi-spark" viewBox="0 0 48 18" fill="none">
-      <path d="M2 9 C 14 9, 26 9, 46 9" stroke="${color}" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="3 3"/>
-    </svg>
-  `;
+  if (state.loading && !state.campaigns.length && !state.content.length && !state.jobs.length && !state.accounts.length) {
+    return ccOverviewSkeleton();
+  }
 
-  // Circular gauge helper
-  const cmdRing = (pct, color, ic) => {
-    const r = 24;
-    const circ = 2 * Math.PI * r;
-    const offset = circ - (pct / 100) * circ;
-    return `
-      <div class="cmd-kpi-ring-wrap">
-        <svg class="cmd-kpi-ring-svg" viewBox="0 0 58 58">
-          <circle cx="29" cy="29" r="${r}" fill="none" stroke="#242D3A" stroke-width="4.5" />
-          <circle cx="29" cy="29" r="${r}" fill="none" stroke="${color}" stroke-width="4.5"
-            stroke-dasharray="${circ}" stroke-dashoffset="${offset}" stroke-linecap="round" />
-        </svg>
-        <div class="cmd-kpi-icon" style="color:${color};">${icon(ic)}</div>
-      </div>
-    `;
-  };
+  const C = { orange: '#FF762E', cyan: '#00E5C0', purple: '#A78BFA', blue: '#6EA8FF' };
+  const campFlow = ccFlow(state.campaigns, c => c.created_at);
+  const draftFlow = ccFlow(draftsList, c => c.created_at);
+  const prodFlow = ccFlow(state.production, p => p.created_at);
+  const ahead = ccAhead(state.jobs.filter(j => ['scheduled', 'retry'].includes(j.status)), j => j.run_at || j.scheduled_at);
+  const aheadHtml = scheduled > 0
+    ? `<span class="cc-trend" title="${ahead.total} of ${scheduled} scheduled posts are due in the next 7 days">${ahead.total} due next 7d</span>`
+    : `<span class="cc-trend">None queued</span>`;
 
   return `
-    <!-- Top Hero Area with Atmospheric Planet Horizon Glow -->
-    <div class="overview-hero-wrap">
-      <div class="hero-planet-glow"></div>
-      ${pageHead(
-        'OPERATIONAL COMMAND ///',
-        'Your marketing universe, <span class="hero-highlight">in sync.</span>',
-        `${greeting}, ${state.user || 'Workspace Admin'}. From first brief to verified impact: plan, create, approve, publish, and measure across every brand channel.`,
-        `
-          <button class="btn btn-subtle" data-action="navigate" data-target="planner">${icon('calendar')} Plan Content</button>
-          <button class="btn btn-primary" data-action="new-campaign">${icon('plus')} Create Campaign</button>
-        `,
-        true
-      )}
-    </div>
+    <!-- Hero: status + animated orbital radar of connected platforms -->
+    <section class="overview-hero-wrap cc-hero" aria-label="Command Center overview">
+      <div>
+        ${pageHead(
+          ccStatusChip(failedCount),
+          'Your marketing universe, <span class="hero-highlight">in sync.</span>',
+          `${greeting}, ${state.user || 'Workspace Admin'}. From first brief to verified impact: plan, create, approve, publish, and measure across every brand channel.`,
+          `
+            <button class="btn btn-subtle" data-action="navigate" data-target="planner">${icon('calendar')} Plan Content</button>
+            <button class="btn btn-primary" data-action="new-campaign">${icon('plus')} Create Campaign</button>
+          `,
+          true
+        )}
+      </div>
+      ${ccRadar(state.accounts, env.platformCapabilities)}
+    </section>
 
-    <!-- Row of 4 KPI Command Cards -->
+    <!-- KPI cards: rings are real ratios, trends are real 7-day flows -->
     <div class="cmd-kpi-grid">
-      <!-- Card 1: Active Campaigns -->
-      <div class="cmd-kpi-card" data-action="navigate" data-target="campaigns" role="button" tabindex="0">
-        ${cmdRing(82, '#FF873E', 'megaphone')}
-        <div class="cmd-kpi-body">
-          <div class="cmd-kpi-title">Active Campaigns</div>
-          <div class="cmd-kpi-num">${formatNumber(active)}</div>
-          <div class="cmd-kpi-trend">
-            <span class="cmd-trend-neutral">${formatNumber(state.campaigns.length)} total initiative(s)</span>
-          </div>
-        </div>
-      </div>
+      ${ccKpiCard({ key: 'campaigns', page: 'campaigns', title: 'Active Campaigns', value: active, color: C.cyan, ic: 'megaphone',
+        ring: ccRing(active, state.campaigns.length, C.cyan, 'megaphone'), flowHtml: ccTrend(campFlow, 'new'),
+        spark: ccSpark(campFlow?.buckets, C.cyan), label: `Active campaigns: ${active} of ${state.campaigns.length}. Open campaigns` })}
+      ${ccKpiCard({ key: 'approval', page: 'reviews', title: 'Awaiting Approval', value: drafts, color: C.orange, ic: 'clock',
+        ring: ccRing(drafts, state.content.length, C.orange, 'clock'), flowHtml: ccTrend(draftFlow, 'new'),
+        spark: ccSpark(draftFlow?.buckets, C.orange), label: `Awaiting approval: ${drafts} of ${state.content.length} content items. Open review queue` })}
+      ${ccKpiCard({ key: 'inflight', page: 'creative', title: 'In-Flight Creative Jobs', value: inQueue, color: C.purple, ic: 'briefcase',
+        ring: ccRing(inQueue, state.production.length, C.purple, 'briefcase'), flowHtml: ccTrend(prodFlow, 'started'),
+        spark: ccSpark(prodFlow?.buckets, C.purple), label: `In-flight creative jobs: ${inQueue} of ${state.production.length}. Open Creative Lab` })}
+      ${ccKpiCard({ key: 'scheduled', page: 'calendar', title: 'Scheduled Posts', value: scheduled, color: C.blue, ic: 'calendar',
+        ring: ccRing(scheduled, state.jobs.length, C.blue, 'calendar'), flowHtml: aheadHtml,
+        spark: ccSpark(ahead.buckets, C.blue), label: `Scheduled posts: ${scheduled}. Open calendar` })}
+    </div>
 
-      <!-- Card 2: Awaiting Approval -->
-      <div class="cmd-kpi-card" data-action="navigate" data-target="reviews" role="button" tabindex="0">
-        ${cmdRing(60, '#27C7C1', 'clock')}
-        <div class="cmd-kpi-body">
-          <div class="cmd-kpi-title">Awaiting Approval</div>
-          <div class="cmd-kpi-num">${formatNumber(drafts)}</div>
-          <div class="cmd-kpi-trend">
-            <span class="cmd-trend-neutral">${drafts > 0 ? 'Human review required' : 'Queue clear'}</span>
-            ${sparklineUp('#27C7C1')}
-          </div>
-        </div>
+    <!-- Extended Portfolio & Queue Telemetry Strip -->
+    <div class="stats-grid" style="margin-top:16px;">
+      <div class="stat-card" data-action="navigate" data-target="settings" role="button" tabindex="0">
+        <div class="stat-top"><span class="stat-label">Total Brands</span><span class="stat-icon">${icon('layers')}</span></div>
+        <div class="stat-number">${formatNumber(totalBrandsCount)}</div>
+        <div class="stat-sub">${formatNumber(connectedAccCount)} Connected Account(s)</div>
       </div>
-
-      <!-- Card 3: In-Flight Creative Jobs -->
-      <div class="cmd-kpi-card" data-action="navigate" data-target="creative" role="button" tabindex="0">
-        ${cmdRing(0, '#F2BD59', 'briefcase')}
-        <div class="cmd-kpi-body">
-          <div class="cmd-kpi-title">In-Flight Creative Jobs</div>
-          <div class="cmd-kpi-num">${formatNumber(inQueue)}</div>
-          <div class="cmd-kpi-trend">
-            <span class="cmd-trend-neutral">${inQueue > 0 ? 'Processing' : 'Idle'}</span>
-            ${sparklineFlat('#F2BD59')}
-          </div>
-        </div>
+      <div class="stat-card" data-action="navigate" data-target="reviews" role="button" tabindex="0">
+        <div class="stat-top"><span class="stat-label">Published Posts</span><span class="stat-icon">${icon('circleCheck')}</span></div>
+        <div class="stat-number">${formatNumber(publishedCount)}</div>
+        <div class="stat-sub">${changesReqCount > 0 ? `${changesReqCount} revision(s) requested` : 'Verified external receipts'}</div>
       </div>
-
-      <!-- Card 4: Scheduled Posts -->
-      <div class="cmd-kpi-card" data-action="navigate" data-target="calendar" role="button" tabindex="0">
-        ${cmdRing(75, '#A17CF5', 'calendar')}
-        <div class="cmd-kpi-body">
-          <div class="cmd-kpi-title">Scheduled Posts</div>
-          <div class="cmd-kpi-num">${formatNumber(scheduled)}</div>
-          <div class="cmd-kpi-trend">
-            <span class="cmd-trend-neutral">${scheduled > 0 ? 'Queued in UTC scheduler' : 'None queued'}</span>
-            ${sparklineUp('#A17CF5')}
-          </div>
-        </div>
+      <div class="stat-card" data-action="navigate" data-target="operations" role="button" tabindex="0">
+        <div class="stat-top"><span class="stat-label">Failed / Attention</span><span class="stat-icon">${icon('alert')}</span></div>
+        <div class="stat-number">${formatNumber(failedCount)}</div>
+        <div class="stat-sub">Queue: ${e(state.ops.queue_health?.worker_status || (isDemo() ? 'ready' : 'monitored'))}</div>
+      </div>
+      <div class="stat-card" data-action="navigate" data-target="operations" role="button" tabindex="0">
+        <div class="stat-top"><span class="stat-label">Recent Activities</span><span class="stat-icon">${icon('activity')}</span></div>
+        <div class="stat-number">${formatNumber((state.ops.recent_activities || []).length || (state.auditData?.audit_logs || []).length)}</div>
+        <div class="stat-sub">${e((state.ops.recent_activities?.[0]?.action || state.auditData?.audit_logs?.[0]?.action || 'All systems nominal').replaceAll('_', ' '))}</div>
       </div>
     </div>
 
-    <!-- Middle Panel 1: Marketing Operations Pulse (Real-Time SVG Line Visualizer) -->
-    <div class="pulse-panel">
-      <div class="pulse-header">
-        <div class="pulse-title-wrap">
-          <div class="pulse-icon-box">${icon('activity')}</div>
-          <div class="pulse-title-text">
-            <h3>Marketing Operations Pulse</h3>
-            <p>Real-time overview of your marketing performance</p>
+    <!-- Pulse chart + AI Copilot + Campaign Activity -->
+    <div class="cc-main-grid">
+      <section class="pulse-panel" aria-labelledby="ccPulseTitle">
+        <div class="pulse-header">
+          <div class="pulse-title-wrap">
+            <div class="pulse-icon-box">${icon('activity')}</div>
+            <div class="pulse-title-text">
+              <h3 id="ccPulseTitle">Marketing Operations Pulse</h3>
+              <p>Reach, views and engagement from published posts</p>
+            </div>
+          </div>
+          <div class="pulse-controls">
+            <span class="pulse-sync-pill"><span class="pulse-sync-dot"></span> ${isDemo() ? 'Preview data' : 'Measured data'}</span>
+            <button class="btn btn-sm btn-subtle" data-action="pulse-filter">${icon('calendar')} Last ${state.pulsePeriod || 30} Days ▾</button>
           </div>
         </div>
-        <div class="pulse-controls">
-          <span class="pulse-sync-pill"><span class="pulse-sync-dot"></span> Live Telemetry</span>
-          <button class="btn btn-sm btn-subtle" data-action="pulse-filter">${icon('calendar')} Last ${state.pulsePeriod || 30} Days ▾</button>
+        ${ccPulseLegend()}
+        <div class="pulse-chart-container">
+          ${renderPulseChart()}
         </div>
-      </div>
-
-      <div class="pulse-chart-container">
-        ${renderPulseChart()}
+      </section>
+      <div class="cc-side-stack">
+        ${ccCopilot(ccBuildInsights(), state.pulseLoading)}
+        ${ccActivity(false)}
       </div>
     </div>
 
@@ -3143,10 +3483,12 @@ function renderCreative() {
           <label class="form-label" for="cbFormatSelect">
             Instagram Format
             <select id="cbFormatSelect" name="format_type">
-              <option value="reel" ${(state.briefFormat || 'reel') === 'reel' ? 'selected' : ''}>Instagram Reel (9:16 Video)</option>
+              <option value="reel" ${(state.briefFormat || 'reel') === 'reel' ? 'selected' : ''}>Instagram Reel / Short Video (9:16)</option>
               <option value="image" ${state.briefFormat === 'image' ? 'selected' : ''}>Single Image Post (4:5 Portrait)</option>
               <option value="carousel" ${state.briefFormat === 'carousel' ? 'selected' : ''}>Carousel (Swipeable Slides)</option>
               <option value="story" ${state.briefFormat === 'story' ? 'selected' : ''}>Instagram Story (Interactive)</option>
+              <option value="short_form_video" ${state.briefFormat === 'short_form_video' ? 'selected' : ''}>YouTube Shorts / Vertical Video</option>
+              <option value="text" ${state.briefFormat === 'text' ? 'selected' : ''}>Text Post (LinkedIn / Facebook)</option>
             </select>
           </label>
           <label class="form-label" for="cbLanguageSelect">
@@ -3264,6 +3606,72 @@ function renderCreative() {
       ` : ''}
     </section>
 
+    <!-- Pillow Platform Asset Resize, Carousel Slides & Thumbnail Studio -->
+    <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
+      <div>
+        <h2>Visual Asset Studio &amp; Platform Dimensions</h2>
+        <p>Render brand-safe Carousel slides, YouTube/Reels thumbnails, and resize uploaded assets cleanly via Pillow</p>
+      </div>
+      <span class="tag ${env.rendererConfigured ? 'good' : 'warn'}">
+        ${env.rendererConfigured ? 'Video Renderer Connected' : 'Video AI Renderer: Unconfigured (Image Lab Active)'}
+      </span>
+    </div>
+
+    <div class="intel-grid-2" style="margin-top:12px;">
+      <section class="panel panel-pad">
+        <div class="eyebrow">THUMBNAIL &amp; CAROUSEL SLIDE GENERATOR</div>
+        <form id="creativeSlidesForm" class="form-stack" style="margin-top:10px;">
+          <label class="form-label">Brand
+            <select name="brand_id">
+              ${getKnownBrands().map(b => {
+                const { brand } = getBrandProfileFields(b);
+                return `<option value="${e(brand.id)}">${e(brand.name)}</option>`;
+              }).join('')}
+            </select>
+          </label>
+          <label class="form-label">Headline / Title
+            <input type="text" name="title" required maxlength="140" placeholder="e.g. 5 Foundation Checks Before Pouring Concrete" />
+          </label>
+          <label class="form-label">Carousel Slide Points (one per line, 2–10 slides; leave 1 line for 1280x720 Thumbnail)
+            <textarea name="slides_text" rows="3" placeholder="Slide 1: Verify curing water quality&#10;Slide 2: Check rebar spacing and cover"></textarea>
+          </label>
+          <label class="form-label">Dimension Preset
+            <select name="preset">
+              <option value="instagram_portrait">Instagram Portrait (1080x1350)</option>
+              <option value="instagram_square">Instagram Square (1080x1080)</option>
+              <option value="linkedin_post">LinkedIn Feed (1200x627)</option>
+            </select>
+          </label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary btn-sm">${icon('image')} Render Slides / Thumbnail Asset</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel panel-pad">
+        <div class="eyebrow">ASSET RESIZE FOR SOCIAL CHANNELS</div>
+        <form id="creativeResizeForm" class="form-stack" style="margin-top:10px;">
+          <label class="form-label">Source Media Asset ID (from uploads)
+            <input type="text" name="media_asset_id" required placeholder="e.g. ast_..." />
+          </label>
+          <label class="form-label">Target Platform Dimension Preset
+            <select name="preset">
+              <option value="instagram_portrait">Instagram Portrait (1080x1350)</option>
+              <option value="instagram_square">Instagram Square (1080x1080)</option>
+              <option value="instagram_story">Instagram / Reels Story (1080x1920)</option>
+              <option value="facebook_feed">Facebook Pages Feed (1200x630)</option>
+              <option value="linkedin_post">LinkedIn Post (1200x627)</option>
+              <option value="youtube_thumbnail">YouTube Thumbnail (1280x720)</option>
+            </select>
+          </label>
+          <label class="form-label">Optional Caption Banner Overlay
+            <input type="text" name="headline_overlay" maxlength="120" placeholder="Optional bottom bar text..." />
+          </label>
+          <button type="submit" class="btn btn-subtle btn-sm">${icon('sliders')} Resize &amp; Save Asset</button>
+        </form>
+      </section>
+    </div>
+
     <!-- Real Renderer Activity Table -->
     <div class="section-heading" style="margin-top:32px; display:flex; justify-content:space-between; align-items:center;">
       <div>
@@ -3329,11 +3737,14 @@ function renderCreative() {
 // --------------------------------------------------------------------------
 function renderReviews() {
   const drafts = state.content.filter(c => c.status === 'draft').length;
+  const changesReq = state.content.filter(c => c.status === 'changes_requested').length;
   const approved = state.content.filter(c => c.status === 'approved').length;
   const tab = state.reviewTab || 'draft';
+  const catFilter = state.reviewCategoryFilter || 'all';
   const items = state.content
     .filter(c => tab === 'all' || c.status === tab)
     .filter(c => state.brandFilter === 'all' || state.brandFilter === c.brand)
+    .filter(c => catFilter === 'all' || (c.category || 'campaign_creative') === catFilter)
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
 
   return pageHead(
@@ -3353,6 +3764,9 @@ function renderReviews() {
           <button class="tab-btn ${tab === 'draft' ? 'active' : ''}" data-action="review-tab" data-tab="draft">
             Waiting for Approval <span class="tab-count">${drafts}</span>
           </button>
+          <button class="tab-btn ${tab === 'changes_requested' ? 'active' : ''}" data-action="review-tab" data-tab="changes_requested">
+            Changes Requested <span class="tab-count">${changesReq}</span>
+          </button>
           <button class="tab-btn ${tab === 'approved' ? 'active' : ''}" data-action="review-tab" data-tab="approved">
             Approved <span class="tab-count">${approved}</span>
           </button>
@@ -3361,12 +3775,21 @@ function renderReviews() {
           </button>
         </div>
 
-        <select class="select" id="reviewBrandFilter" aria-label="Filter review queue by brand">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <select class="select" id="reviewCategoryFilter" aria-label="Filter review queue by category">
+            <option value="all" ${catFilter === 'all' ? 'selected' : ''}>All Categories</option>
+            <option value="educational" ${catFilter === 'educational' ? 'selected' : ''}>Educational</option>
+            <option value="promotional" ${catFilter === 'promotional' ? 'selected' : ''}>Promotional</option>
+            <option value="product_announcement" ${catFilter === 'product_announcement' ? 'selected' : ''}>Product Announcement</option>
+            <option value="campaign_creative" ${catFilter === 'campaign_creative' ? 'selected' : ''}>Campaign Creative</option>
+          </select>
+          <select class="select" id="reviewBrandFilter" aria-label="Filter review queue by brand">
           <option value="all">All Brands</option>
           ${[...new Set(state.accounts.map(a => a.brand))].map(b => `
             <option value="${e(b)}" ${state.brandFilter === b ? 'selected' : ''}>${e(brandName(b))}</option>
           `).join('')}
         </select>
+        </div>
       </div>
 
       <!-- Creatives List -->
@@ -3388,19 +3811,21 @@ function renderReviews() {
               </div>
               <div class="review-body">
                 <h3>${e(trunc(c.caption, 110))}</h3>
-                <p>${e(brandName(c.brand))} · ${e(c.content_type || 'image')} · ${e(campaignName(c.campaign_id))} · <span class="tag">v${e(c.current_version || 1)}</span> ${c.creative_brief ? '<span class="tag good">Brief Attached</span>' : ''}</p>
-                <small>Created ${dateLabel(c.created_at)} · ${c.status === 'draft' ? 'Pending human approval' : 'Verified & Approved'}</small>
+                <p>${e(brandName(c.brand))} · ${e(c.content_type || 'image')} · <span class="tag">${e(String(c.category || 'campaign_creative').replaceAll('_', ' '))}</span> · ${e(campaignName(c.campaign_id))} · <span class="tag">v${e(c.current_version || 1)}</span> ${c.creative_brief ? '<span class="tag good">Brief Attached</span>' : ''}</p>
+                <small>Created ${dateLabel(c.created_at)} · ${c.rejection_reason ? `Feedback: ${e(c.rejection_reason)}` : (c.status === 'draft' ? 'Pending human approval' : c.status === 'approved' ? 'Verified & Approved' : e(c.status))}</small>
               </div>
               <div class="review-actions">
                 ${state.contentScores?.[c.id] ? `<span class="tag ${state.contentScores[c.id].readiness_level === 'strong' ? 'good' : 'warn'}">Quality ${e(state.contentScores[c.id].overall_score)}/100</span>` : ''}
                 ${tag(c.status)}
+                <button class="btn btn-sm btn-subtle" data-action="duplicate-content" data-id="${e(c.id)}">Duplicate</button>
                 <button class="btn btn-sm btn-subtle" data-action="score-content" data-id="${e(c.id)}">
                   ${icon('shield')} Audit Quality
                 </button>
                 <button class="btn btn-sm btn-subtle" data-action="open-review" data-id="${e(c.id)}">
                   ${icon('eye')} View & Edit
                 </button>
-                ${c.status === 'draft' ? `
+                ${(c.status === 'draft' || c.status === 'changes_requested') ? `
+                  <button class="btn btn-sm btn-subtle" data-action="request-changes" data-id="${e(c.id)}">Request Changes</button>
                   <button class="btn btn-sm btn-primary" data-action="approve" data-id="${e(c.id)}">
                     ${icon('check')} Approve Creative
                   </button>
@@ -3499,6 +3924,40 @@ function renderCalendar() {
     }
 
     calendarCenterHtml = `<div class="month-grid">${gridCellsHtml}</div>`;
+  } else if (viewMode === 'day') {
+    const tzName = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+    calendarCenterHtml = `
+      <div class="panel panel-pad" style="min-height:380px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
+          <div>
+            <div class="eyebrow">DAILY TIMELINE · ${e(tzName)}</div>
+            <h3 style="margin:2px 0;">${e(selectedDate.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}</h3>
+          </div>
+          <span class="pill">${dayJobs.length} scheduled</span>
+        </div>
+        ${dayJobs.length ? `
+          <div style="display:grid; gap:10px;">
+            ${dayJobs.map(j => {
+              const c = state.content.find(x => x.id === j.content_id);
+              const caption = j.caption_preview || c?.caption || 'Social Dispatch';
+              const approvalBadge = c ? tag(c.status) : '';
+              return `
+                <div class="setting-row" style="cursor:pointer;" draggable="true" data-job-id="${e(j.id)}" data-action="calendar-job" data-id="${e(j.id)}">
+                  <div>
+                    <strong>${e(timeLabel(j.run_at))} · ${e(String(j.platform || 'instagram').toUpperCase())}</strong>
+                    <small>${e(trunc(caption, 96))} · ${e(accountName(j.account_id))}</small>
+                  </div>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    ${approvalBadge}
+                    ${tag(j.status)}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : empty('No dispatches on this day', 'Drag a post onto another date or use Bulk Schedule / Schedule Post to populate this day.')}
+      </div>
+    `;
   } else {
     // Week Mode
     const from = state.calendarStart || startWeek(new Date());
@@ -3508,16 +3967,19 @@ function renderCalendar() {
       const isSelected = day.toDateString() === selectedDayStr;
       const dayJobsInWeek = filteredJobs.filter(j => new Date(j.run_at).toDateString() === day.toDateString());
       return `
-        <div class="calendar-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}" data-action="calendar-select-date" data-date="${day.toISOString()}">
+        <div class="calendar-cell ${isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}" data-action="calendar-select-date" data-date="${day.toISOString()}" data-drop-date="${day.toISOString()}">
           <div class="calendar-top">
             ${day.toLocaleDateString('en-IN', { weekday: 'short' })}
             <b>${day.getDate()}</b>
           </div>
-          ${dayJobsInWeek.length ? dayJobsInWeek.map(j => `
-            <button class="calendar-post ${j.status === 'published' ? 'gray' : j.status === 'scheduled' ? '' : 'orange'}" data-action="calendar-job" data-id="${e(j.id)}" title="${e(accountName(j.account_id))} · ${e(j.status)}">
-              ${e(j.platform === 'instagram' ? 'IG' : j.platform === 'facebook' ? 'FB' : 'LI')} · ${e(trunc(j.caption_preview || state.content.find(c => c.id === j.content_id)?.caption || j.status, 24))}
-            </button>
-          `).join('') : '<span class="week-empty">No posts</span>'}
+          ${dayJobsInWeek.length ? dayJobsInWeek.map(j => {
+            const pTag = j.platform === 'instagram' ? 'IG' : j.platform === 'facebook' ? 'FB' : j.platform === 'linkedin' ? 'LI' : j.platform === 'youtube' ? 'YT' : String(j.platform || 'IG').slice(0, 2).toUpperCase();
+            return `
+              <button class="calendar-post ${j.status === 'published' ? 'gray' : j.status === 'scheduled' ? '' : 'orange'}" draggable="true" data-job-id="${e(j.id)}" data-action="calendar-job" data-id="${e(j.id)}" title="${e(accountName(j.account_id))} · ${e(j.status)}">
+                ${e(pTag)} · ${e(trunc(j.caption_preview || state.content.find(c => c.id === j.content_id)?.caption || j.status, 24))}
+              </button>
+            `;
+          }).join('') : '<span class="week-empty">No posts</span>'}
         </div>
       `;
     }).join('');
@@ -3534,8 +3996,9 @@ function renderCalendar() {
   return pageHead(
     'PUBLISHING CALENDAR',
     'Editorial orchestration & dispatch timing.',
-    'Interactive monthly schedule, multi-platform dispatch tracking, and Meta publication receipts.',
+    'Interactive monthly, weekly & daily schedule, drag-and-drop rescheduling, conflict checks, and multi-platform receipts.',
     `
+      <button class="btn btn-subtle" data-action="open-bulk-schedule">${icon('calendar')} Bulk Schedule</button>
       <button class="btn btn-primary" data-action="navigate" data-target="reviews">
         ${icon('plus')} Schedule Approved Post
       </button>
@@ -3554,13 +4017,16 @@ function renderCalendar() {
             <button class="btn btn-sm btn-subtle" data-action="calendar-month-today">Today</button>
           </div>
 
-          <!-- View Switcher (Month / Week) -->
+          <!-- View Switcher (Month / Week / Day) -->
           <div class="cal-view-switch">
             <button type="button" class="cal-view-btn ${viewMode === 'month' ? 'active' : ''}" data-action="calendar-view-mode" data-mode="month">
               ${icon('calendarView')} Month
             </button>
             <button type="button" class="cal-view-btn ${viewMode === 'week' ? 'active' : ''}" data-action="calendar-view-mode" data-mode="week">
               ${icon('listView')} Week
+            </button>
+            <button type="button" class="cal-view-btn ${viewMode === 'day' ? 'active' : ''}" data-action="calendar-view-mode" data-mode="day">
+              ${icon('clock')} Day
             </button>
           </div>
 
@@ -3578,6 +4044,7 @@ function renderCalendar() {
               <option value="instagram" ${selectedPlatform === 'instagram' ? 'selected' : ''}>Instagram</option>
               <option value="facebook" ${selectedPlatform === 'facebook' ? 'selected' : ''}>Facebook</option>
               <option value="linkedin" ${selectedPlatform === 'linkedin' ? 'selected' : ''}>LinkedIn</option>
+              <option value="youtube" ${selectedPlatform === 'youtube' ? 'selected' : ''}>YouTube</option>
             </select>
 
             <select class="select" id="calendarStatusFilter" style="min-width:120px;">
@@ -3719,9 +4186,9 @@ function renderCalCell(cellDate, dayNum, isAdjacent, isToday, isSelected, cellJo
     const c = state.content.find(x => x.id === j.content_id);
     const caption = j.caption_preview || c?.caption || 'Dispatched post';
     const timeStr = new Date(j.run_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true });
-    const pTag = j.platform === 'instagram' ? 'IG' : j.platform === 'facebook' ? 'FB' : 'LI';
+    const pTag = j.platform === 'instagram' ? 'IG' : j.platform === 'facebook' ? 'FB' : j.platform === 'linkedin' ? 'LI' : j.platform === 'youtube' ? 'YT' : String(j.platform || 'IG').slice(0, 2).toUpperCase();
     return `
-      <button class="cal-event-chip chip-${j.status}" data-action="calendar-job" data-id="${e(j.id)}" title="${e(timeStr)} · ${e(caption)} (${e(j.status)})">
+      <button class="cal-event-chip chip-${j.status}" draggable="true" data-job-id="${e(j.id)}" data-action="calendar-job" data-id="${e(j.id)}" title="${e(timeStr)} · ${e(caption)} (${e(j.status)})">
         <span class="chip-platform-tag">${e(pTag)}</span>
         <span class="chip-caption">${e(trunc(caption, 16))}</span>
       </button>
@@ -3735,7 +4202,7 @@ function renderCalCell(cellDate, dayNum, isAdjacent, isToday, isSelected, cellJo
   ` : '';
 
   return `
-    <div class="cal-day-cell ${isAdjacent ? 'adjacent-month' : ''} ${isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}" data-action="calendar-select-date" data-date="${dateISO}">
+    <div class="cal-day-cell ${isAdjacent ? 'adjacent-month' : ''} ${isToday ? 'today' : ''} ${isSelected ? 'selected-day' : ''}" data-action="calendar-select-date" data-date="${dateISO}" data-drop-date="${dateISO}">
       <div class="cal-day-header">
         <span class="cal-day-num">${dayNum}</span>
         ${isToday ? '<span class="cal-today-badge">TODAY</span>' : ''}
@@ -4226,6 +4693,194 @@ function renderAnalytics() {
   `;
 }
 
+// --------------------------------------------------------------------------
+// 14B. SCREEN 7B: AI MARKETING INTELLIGENCE & AUTOMATION HUB (MASTER 03)
+// --------------------------------------------------------------------------
+function renderIntelligence() {
+  const known = getKnownBrands();
+  const activeRef = state.intelBrand || known[0] || 'yuj-foundation';
+  const { brand, profile } = getBrandProfileFields(activeRef);
+  const dash = state.intelDashboard || {};
+  const learning = state.learning || computeDemoLearning(brand.id);
+  const recs = Array.isArray(state.intelRecommendations) ? state.intelRecommendations : [];
+  const competitors = Array.isArray(dash.competitor_intelligence?.benchmarks) ? dash.competitor_intelligence.benchmarks : [];
+  const opportunities = dash.competitor_intelligence?.content_opportunities || [];
+  const autoLevel = Number(profile.automation_level || 2);
+  const autoPolicy = profile.automation_policy || {};
+  const autoLabels = {
+    1: 'Level 1 — AI Assistance (Suggestions Only)',
+    2: 'Level 2 — AI Content Production (Human Approval)',
+    3: 'Level 3 — Approved Automation (Schedule Approved Only)',
+    4: 'Level 4 — Controlled Optimization (Human Strategy Sign-off)'
+  };
+
+  return pageHead(
+    'AI MARKETING INTELLIGENCE',
+    'Brand-grounded strategy, assistant & self-improvement.',
+    'Persistent brand memory, competitor benchmarks, evidence-backed recommendations, and Level 1–4 automation governance.',
+    `
+      <select class="select" id="intelHubBrandSelect" aria-label="Select brand for Intelligence Hub">
+        ${known.map(b => {
+          const rec = getBrandProfileFields(b).brand;
+          return `<option value="${e(rec.id)}" ${(brand.id === rec.id || activeRef === b) ? 'selected' : ''}>${e(rec.name)}</option>`;
+        }).join('')}
+      </select>
+      <button type="button" class="btn btn-subtle" data-action="edit-brand-profile" data-id="${e(brand.id)}">${icon('sliders')} Brand Knowledge</button>
+    `
+  ) + `
+    <div class="stats-grid">
+      <div class="stat-card">
+        <div class="stat-top"><span class="stat-label">Automation Level</span><span class="stat-icon">${icon('shield')}</span></div>
+        <div class="stat-number">L${autoLevel}</div>
+        <div class="stat-sub">${e(autoLabels[autoLevel] || autoLabels[2])}</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-top"><span class="stat-label">Learning Confidence</span><span class="stat-icon">${icon('activity')}</span></div>
+        <div class="stat-number">${e(String(learning.confidence_level || 'low').toUpperCase())}</div>
+        <div class="stat-sub">${e(learning.observed_with_insights || 0)} observed post(s) with Insights</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-top"><span class="stat-label">Quality Gate</span><span class="stat-icon">${icon('check')}</span></div>
+        <div class="stat-number">${e(dash.quality_overview?.avg_score ?? '—')}</div>
+        <div class="stat-sub">Min required: ${e(autoPolicy.min_quality_score || 0)}/100</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-top"><span class="stat-label">Competitor Benchmarks</span><span class="stat-icon">${icon('target')}</span></div>
+        <div class="stat-number">${formatNumber(competitors.length)}</div>
+        <div class="stat-sub">${formatNumber(recs.length)} AI recommendation(s)</div>
+      </div>
+    </div>
+
+    <div class="intel-grid-2" style="margin-top:20px;">
+      <!-- Centralized AI Marketing Assistant -->
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <div>
+            <h2>AI Marketing Operations Assistant</h2>
+            <p>Scoped strictly to <b>${e(brand.name)}</b> and your permitted workspace roles</p>
+          </div>
+          <span class="tag good">${icon('zap')} Workspace Scoped</span>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:10px;">
+          ${[
+            ['Develop next month marketing strategy', 'Next Month Strategy'],
+            ['Generate weekly content calendar', 'Weekly Calendar'],
+            ['Prepare a reel script for our core product', 'Reel Script'],
+            ['Analyze previous month performance and underperforming posts', 'Analyze Performance'],
+            ['Compare brand performance across workspace', 'Compare Brands']
+          ].map(([pText, lbl]) => `
+            <button type="button" class="btn btn-sm btn-subtle" data-action="assistant-quick-prompt" data-prompt="${e(pText)}">${e(lbl)}</button>
+          `).join('')}
+        </div>
+        <form id="aiAssistantForm" data-brand-id="${e(brand.id)}" class="form-stack">
+          <textarea id="aiAssistantPrompt" name="prompt" rows="3" required placeholder="Ask e.g. 'Develop next month strategy for our flagship product' or 'Identify underperforming content'...">${e(state.lastAssistantPrompt || '')}</textarea>
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">
+            <label class="checkbox-line"><input type="checkbox" name="execute_action" checked /><span>Create draft artifacts (still requires human approval)</span></label>
+            <button type="submit" class="btn btn-primary btn-sm">${icon('sparkles')} Ask Assistant</button>
+          </div>
+        </form>
+        ${state.assistantResult ? `
+          <div class="panel panel-pad" style="margin-top:14px; background:var(--bg-surface-elevated);">
+            <div style="display:flex; justify-content:space-between; gap:8px; margin-bottom:6px;">
+              <span class="tag good">${e(state.assistantResult.detected_intent)}</span>
+              <span class="muted" style="font-size:12px;">Action: ${e(state.assistantResult.action_taken)} · Est. ${e(state.assistantResult.estimated_tokens || 0)} tokens</span>
+            </div>
+            <p style="margin:4px 0; font-size:13.5px;">${e(state.assistantResult.summary)}</p>
+          </div>
+        ` : ''}
+      </section>
+
+      <!-- Automation Level 1-4 Controls -->
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <div>
+            <h2>Automation &amp; Approval Governance</h2>
+            <p>Control autonomous scope per brand without bypassing approval gates</p>
+          </div>
+        </div>
+        <form id="automationPolicyForm" data-brand-id="${e(brand.id)}" class="form-stack">
+          <label class="form-label">Automation Level
+            <select name="automation_level">
+              ${[1, 2, 3, 4].map(lvl => `<option value="${lvl}" ${autoLevel === lvl ? 'selected' : ''}>${e(autoLabels[lvl])}</option>`).join('')}
+            </select>
+          </label>
+          <div class="intel-grid-2">
+            <label class="form-label">Min Quality Score Gate (0-100) <input type="number" name="min_quality_score" min="0" max="100" value="${e(String(autoPolicy.min_quality_score ?? 0))}" /></label>
+            <label class="form-label">Daily Post Cap <input type="number" name="daily_post_cap" min="1" max="20" value="${e(String(autoPolicy.daily_post_cap ?? 3))}" /></label>
+          </div>
+          <label class="checkbox-line"><input type="checkbox" name="require_human_strategy_approval" ${autoPolicy.require_human_strategy_approval !== false ? 'checked' : ''} /><span>Require human approval before applying strategy updates</span></label>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="submit" class="btn btn-primary btn-sm">Save Automation Policy</button>
+            <button type="button" class="btn btn-subtle btn-sm" data-action="run-approved-automation" data-id="${e(brand.id)}" ${autoLevel >= 3 ? '' : 'disabled'}>Run Level 3 Approved Scheduler</button>
+          </div>
+        </form>
+      </section>
+    </div>
+
+    <div class="intel-grid-2" style="margin-top:20px;">
+      <!-- Self-Improving Feedback Recommendations -->
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <div>
+            <h2>Self-Improving Recommendations</h2>
+            <p>Evidence-backed adjustments grounded in observed analytics &amp; fatigue signals</p>
+          </div>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="generate-recommendations" data-id="${e(brand.id)}">${icon('refresh')} Refresh Recommendations</button>
+        </div>
+        <div class="card-list">
+          ${recs.length ? recs.map(r => `
+            <div class="setting-row" style="align-items:flex-start; gap:10px;">
+              <div>
+                <strong>${e(r.title)} <span class="tag">${e(r.confidence_level)}</span> ${tag(r.status)}</strong>
+                <small>${e(r.recommendation)}</small>
+              </div>
+              ${r.status === 'pending' ? `
+                <div style="display:flex; gap:6px;">
+                  <button type="button" class="btn btn-sm btn-primary" data-action="apply-recommendation" data-id="${e(r.id)}">Apply</button>
+                  <button type="button" class="btn btn-sm btn-subtle" data-action="dismiss-recommendation" data-id="${e(r.id)}">Dismiss</button>
+                </div>
+              ` : ''}
+            </div>
+          `).join('') : '<div class="queue-empty">Click Refresh Recommendations to analyze historical brand performance.</div>'}
+        </div>
+      </section>
+
+      <!-- Competitor & Market Intelligence -->
+      <section class="panel panel-pad">
+        <div class="panel-head">
+          <div>
+            <h2>Competitor &amp; Market Intelligence</h2>
+            <p>Public observations &amp; official API benchmarks (no unauthorized scraping)</p>
+          </div>
+        </div>
+        <form id="competitorForm" data-brand-id="${e(brand.id)}" class="form-stack" style="margin-bottom:12px;">
+          <div class="intel-grid-2">
+            <input type="text" name="competitor_name" required placeholder="Competitor name" />
+            <input type="text" name="handle" placeholder="@handle" />
+          </div>
+          <div class="intel-grid-2">
+            <input type="text" name="content_themes" placeholder="Observed themes (comma-separated)" />
+            <button type="submit" class="btn btn-subtle btn-sm">Add Public Benchmark</button>
+          </div>
+        </form>
+        <div class="card-list">
+          ${opportunities.map(o => `
+            <div class="notice info" style="margin-bottom:6px;">
+              ${icon('sparkles')} <div><b>Opportunity · ${e(o.topic)}:</b> ${e(o.reason)}</div>
+            </div>
+          `).join('')}
+          ${competitors.map(c => `
+            <div class="setting-row">
+              <div><strong>${e(c.competitor_name)} (${e(c.platform)})</strong><small>Themes: ${e((c.content_themes || []).join(', ') || 'General')}</small></div>
+              <span class="tag">${e(c.source_type)}</span>
+            </div>
+          `).join('')}
+        </div>
+      </section>
+    </div>
+  `;
+}
+
 function renderOperations() {
   const alerts = state.ops.alerts || [];
   const prod = state.ops.production || {};
@@ -4442,17 +5097,35 @@ function renderSettings() {
         <div class="panel-head">
           <div>
             <h2>Connected Brand Channels</h2>
-            <p>Accounts managed via Social Studio backend</p>
+            <p>Connect official Instagram, Facebook Pages, LinkedIn &amp; YouTube accounts without storing passwords</p>
           </div>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+          ${[
+            ['instagram', 'Connect Instagram', 'instagram'],
+            ['facebook', 'Connect Facebook Page', 'facebook'],
+            ['linkedin', 'Connect LinkedIn', 'linkedin'],
+            ['youtube', 'Connect YouTube', 'youtube']
+          ].map(([plat, lbl, ic]) => `
+            <button type="button" class="btn btn-sm btn-subtle" data-action="connect-social-oauth" data-platform="${plat}">
+              ${icon(ic)} ${lbl}
+            </button>
+          `).join('')}
         </div>
         <div class="card-list">
           ${state.accounts.length ? state.accounts.map(a => `
-            <div class="setting-row">
+            <div class="setting-row" style="gap:10px; flex-wrap:wrap;">
               <div>
                 <strong>${e(a.label)}</strong>
-                <small>${e(brandName(a.brand))} · ${e(a.platform)}</small>
+                <small>${e(brandName(a.brand))} · ${e(a.platform)} · Health: <b>${e(a.health_status || (a.ready ? 'healthy' : 'unknown'))}</b></small>
               </div>
-              <span class="tag ${a.ready ? 'good' : 'warn'}">${a.ready ? 'Ready to Publish' : 'Needs Config'}</span>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                <span class="tag ${a.ready ? 'good' : 'warn'}">${a.ready ? 'Ready to Publish' : 'Needs Config'}</span>
+                ${!isDemo() ? `
+                  <button type="button" class="btn btn-sm btn-subtle" data-action="check-account-health" data-id="${e(a.id)}">Health</button>
+                  <button type="button" class="btn btn-sm btn-subtle" data-action="refresh-account-token" data-id="${e(a.id)}">Refresh</button>
+                ` : ''}
+              </div>
             </div>
           `).join('') : '<div class="queue-empty">No social accounts detected on gateway.</div>'}
         </div>
@@ -4802,11 +5475,15 @@ function newBrandModal() {
 
 function brandProfileModal(brandId) {
   const { brand, profile } = getBrandProfileFields(brandId);
-  openModal(`Brand Intelligence · ${brand.name}`, `
+  openModal(`Brand Intelligence & Governance · ${brand.name}`, `
     <div class="notice info" style="margin-bottom:14px;">
       ${icon('shield')} Every setting below stays strictly isolated to <b>${e(brand.name)}</b> and never leaks into other brands.
     </div>
     <form id="brandProfileForm" data-brand-id="${e(brand.id)}" class="form-stack">
+      <div class="intel-grid-2">
+        <label class="checkbox-line"><input type="checkbox" name="approval_required" ${brand.approval_required !== false ? 'checked' : ''} /><span>Mandatory human approval before scheduling</span></label>
+        <label class="form-label" for="bpCategories">Preferred Categories (comma-separated) <input id="bpCategories" name="preferred_categories" value="${e((brand.preferred_categories || []).join(', '))}" placeholder="educational, promotional, product_announcement" /></label>
+      </div>
       <div class="intel-grid-2">
         <label class="form-label" for="bpIndustry">Industry <input id="bpIndustry" name="industry" maxlength="120" value="${e(profile.industry || '')}" placeholder="e.g. Education / Civil Materials" /></label>
         <label class="form-label" for="bpLang">Preferred Language
@@ -4818,6 +5495,16 @@ function brandProfileModal(brandId) {
         </label>
       </div>
       <label class="form-label" for="bpIdentity">Brand Identity <textarea id="bpIdentity" name="identity_summary" rows="2">${e(profile.identity_summary || '')}</textarea></label>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpPositioning">Brand Positioning <input id="bpPositioning" name="positioning" value="${e(profile.positioning || '')}" placeholder="Market niche & differentiation..." /></label>
+        <label class="form-label" for="bpGeo">Geographic Market <input id="bpGeo" name="geographic_market" value="${e(profile.geographic_market || '')}" placeholder="e.g. India / APAC" /></label>
+      </div>
+      <div class="intel-grid-2">
+        <label class="form-label" for="bpPersonas">Customer Personas (comma/newline) <textarea id="bpPersonas" name="customer_personas" rows="2">${e((profile.customer_personas || []).join('\n'))}</textarea></label>
+        <label class="form-label" for="bpObjectives">Marketing Objectives (comma/newline) <textarea id="bpObjectives" name="marketing_objectives" rows="2">${e((profile.marketing_objectives || []).join('\n'))}</textarea></label>
+      </div>
+      <label class="form-label" for="bpGuidelines">Brand Guidelines <textarea id="bpGuidelines" name="brand_guidelines" rows="2" placeholder="Formatting, legal disclaimers, visual style standards...">${e(profile.brand_guidelines || '')}</textarea></label>
+      <label class="form-label" for="bpUsps">Unique Selling Propositions (one per line) <textarea id="bpUsps" name="unique_selling_propositions" rows="2">${e((profile.unique_selling_propositions || []).join('\n'))}</textarea></label>
       <label class="form-label" for="bpAudience">Target Audience <textarea id="bpAudience" name="target_audience" rows="2">${e(profile.target_audience || '')}</textarea></label>
       <div class="intel-grid-2">
         <label class="form-label" for="bpVoice">Brand Voice <input id="bpVoice" name="brand_voice" maxlength="240" value="${e(profile.brand_voice || '')}" /></label>
@@ -4989,7 +5676,7 @@ function reviewModal(id) {
   const score = state.contentScores?.[c.id] || buildDemoQualityScore({ content: c, brand_id: c.brand });
   const verInfo = state.contentVersions?.[c.id];
   const brief = c.creative_brief || null;
-  const editable = c.status === 'draft';
+  const editable = c.status === 'draft' || c.status === 'changes_requested';
 
   openModal(editable ? 'Review, Audit Quality & Edit Creative' : 'Creative Details', `
     <div class="form-stack">
@@ -5028,9 +5715,23 @@ function reviewModal(id) {
       </div>
 
       <form id="reviewForm" data-id="${e(c.id)}" class="form-stack">
+        <div class="intel-grid-2">
+          <label class="form-label" for="revType">
+            Content Type
+            <select id="revType" name="content_type" ${editable ? '' : 'disabled'}>
+              ${['image', 'carousel', 'reel', 'story', 'short_form_video', 'text'].map(t => `<option value="${t}" ${(c.content_type || 'image') === t ? 'selected' : ''}>${t}</option>`).join('')}
+            </select>
+          </label>
+          <label class="form-label" for="revCat">
+            Category
+            <select id="revCat" name="category" ${editable ? '' : 'disabled'}>
+              ${['educational', 'promotional', 'product_announcement', 'campaign_creative'].map(ct => `<option value="${ct}" ${(c.category || 'campaign_creative') === ct ? 'selected' : ''}>${ct.replaceAll('_', ' ')}</option>`).join('')}
+            </select>
+          </label>
+        </div>
         <label class="form-label" for="revCaption">
           Post Caption
-          <textarea id="revCaption" name="caption" rows="4" required maxlength="2200" ${editable ? '' : 'readonly'}>${e(c.caption)}</textarea>
+          <textarea id="revCaption" name="caption" rows="4" required maxlength="5000" ${editable ? '' : 'readonly'}>${e(c.caption)}</textarea>
         </label>
         <label class="form-label" for="revHashtags">
           Hashtags (space or comma separated)
@@ -5065,8 +5766,10 @@ function reviewModal(id) {
 
         <div class="form-actions">
           <button class="btn btn-subtle" type="button" data-action="close-modal">Close</button>
+          <button class="btn btn-subtle" type="button" data-action="duplicate-content" data-id="${e(c.id)}">Duplicate</button>
           ${editable ? `
             <button class="btn btn-subtle" type="submit">Save New Version</button>
+            <button class="btn btn-subtle" type="button" data-action="request-changes" data-id="${e(c.id)}">Request Changes</button>
             <button class="btn btn-danger" type="button" data-action="reject" data-id="${e(c.id)}">Reject</button>
             <button class="btn btn-primary" type="button" data-action="approve" data-id="${e(c.id)}">
               ${icon('check')} Approve Creative
@@ -5168,6 +5871,48 @@ function uploadModal() {
   `);
 }
 
+function bulkScheduleModal() {
+  const approvedList = state.content.filter(c => c.status === 'approved');
+  const readyAccs = state.accounts.filter(a => a.ready);
+  const when = new Date(Date.now() + 86400000);
+  when.setHours(18, 0, 0, 0);
+  const defaultLocal = `${localISO(when)}T18:00`;
+  openModal('Bulk Schedule Approved Posts', `
+    <form id="bulkScheduleForm" class="form-stack">
+      <div class="form-label">
+        <span>Approved Content Items</span>
+        <div style="display:grid; gap:8px; max-height:180px; overflow:auto; padding:12px; background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); border-radius:var(--radius-md);">
+          ${approvedList.length ? approvedList.map(c => `
+            <label class="checkbox-line">
+              <input name="content_ids" type="checkbox" value="${e(c.id)}" checked />
+              <span>${e(trunc(c.caption, 56))} (${e(brandName(c.brand))} · ${e(c.content_type || 'image')})</span>
+            </label>
+          `).join('') : '<span class="muted">No approved content waiting to be scheduled.</span>'}
+        </div>
+      </div>
+      <div class="form-label">
+        <span>Target Accounts</span>
+        <div style="display:grid; gap:8px; max-height:140px; overflow:auto; padding:12px; background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); border-radius:var(--radius-md);">
+          ${readyAccs.length ? readyAccs.map(a => `
+            <label class="checkbox-line">
+              <input name="account_ids" type="checkbox" value="${e(a.id)}" checked />
+              <span>${e(a.label)}</span>
+            </label>
+          `).join('') : '<span class="muted">No eligible connected accounts.</span>'}
+        </div>
+      </div>
+      <div class="intel-grid-2">
+        <label class="form-label">First Slot Date &amp; Time <input type="datetime-local" name="start_at" value="${defaultLocal}" required /></label>
+        <label class="form-label">Hours Between Posts <input type="number" name="interval_hours" min="1" max="168" value="24" required /></label>
+      </div>
+      <div class="form-actions">
+        <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
+        <button type="submit" class="btn btn-primary" ${(approvedList.length && readyAccs.length) ? '' : 'disabled'}>Schedule Selected</button>
+      </div>
+    </form>
+  `);
+}
+
 function jobModal(id) {
   const j = [...(state.calendarEntries || []), ...state.jobs].find(x => x.id === id);
   if (!j) return toast('Publishing job not found', 'error');
@@ -5213,14 +5958,15 @@ function jobModal(id) {
       <div class="setting-row">
         <div>
           <strong>Remote Publication Receipt</strong>
-          <small>${e(j.remote_post_id ? `Verified Meta Post ID: ${j.remote_post_id}` : (j.error ? `Error: ${j.error}` : 'Awaiting automatic queue dispatch'))}</small>
+          <small>${e(j.remote_post_id ? `Verified Post ID: ${j.remote_post_id}` : (j.error ? `Error: ${j.error}` : 'Awaiting automatic queue dispatch'))}</small>
         </div>
-        ${j.remote_post_id ? `<span class="tag good">${icon('check')} Meta Verified</span>` : (j.error ? `<span class="tag bad">Failed</span>` : '')}
+        ${j.remote_post_id ? `<span class="tag good">${icon('check')} Verified Receipt</span>` : (j.error ? `<span class="tag bad">Failed</span>` : '')}
       </div>
+      ${j.permalink ? `<div style="font-size:12.5px;"><a href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">View Live Post ↗</a></div>` : ''}
 
       ${j.error ? `
         <div class="notice error" style="margin-top:12px; background:rgba(239, 68, 68, 0.14); border:1px solid rgba(239, 68, 68, 0.4); color:#fca5a5; padding:12px 14px; border-radius:var(--radius-md); font-size:13px; line-height:1.5;">
-          <strong style="display:block; margin-bottom:4px; color:#f87171;">⚠️ Meta Dispatch Error:</strong>
+          <strong style="display:block; margin-bottom:4px; color:#f87171;">Dispatch Alert (${e(j.platform || 'social')}):</strong>
           <span>${e(j.error)}</span>
         </div>
       ` : ''}
@@ -5228,7 +5974,7 @@ function jobModal(id) {
       ${future && (j.status === 'scheduled' || j.status === 'held') ? `
         <form id="rescheduleForm" data-id="${e(j.id)}" class="form-stack" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border-subtle);">
           <label class="form-label">
-            Reschedule to New Time (Asia/Kolkata)
+            Reschedule to New Time
             <input type="datetime-local" name="scheduled_at" value="${localISO(newDate)}T18:00" required />
           </label>
           <div class="form-actions" style="margin-top:8px;">
@@ -5238,10 +5984,12 @@ function jobModal(id) {
         </form>
       ` : `
         <div class="notice info" style="margin-top:10px;">
-          ${icon('info')} This job cannot be rescheduled from its current state (${e(j.status)}).
+          ${icon('info')} Job status: ${e(j.status)}.
         </div>
         <div class="form-actions" style="margin-top:12px;">
           <button class="btn btn-subtle" data-action="close-modal" type="button">Close</button>
+          ${j.status === 'uncertain' ? `<button class="btn btn-primary" type="button" data-action="reconcile-job" data-id="${e(j.id)}">Reconcile with Platform</button>` : ''}
+          ${['failed', 'dead_letter', 'cancelled'].includes(j.status) ? `<button class="btn btn-primary" type="button" data-action="retry-job" data-id="${e(j.id)}">Retry Publish Job</button>` : ''}
         </div>
       `}
     </div>
@@ -5252,11 +6000,13 @@ const SAAS_NOTIFICATION_EVENTS = [
   ['content_awaiting_approval', 'Content awaiting approval'],
   ['content_approved', 'Content approved'],
   ['content_rejected', 'Content rejected'],
+  ['upcoming_publishing', 'Upcoming scheduled post'],
   ['post_published', 'Post successfully published'],
   ['publishing_failed', 'Publishing failed'],
   ['instagram_token_expiring', 'Instagram token expiring'],
   ['account_disconnected', 'Account disconnected'],
-  ['scheduled_job_failed', 'Scheduled job failed']
+  ['scheduled_job_failed', 'Scheduled job failed'],
+  ['worker_failed', 'Worker or queue failure']
 ];
 
 function showUpgradePromptModal(detail) {
@@ -5454,7 +6204,16 @@ async function handleAction(btn) {
     }
     if (act === 'pulse-hover-point') {
       state.pulseHoverIndex = Number(btn.dataset?.index ?? 0);
+      ccShowPulsePoint(btn);
+      return;
+    }
+    if (act === 'pulse-toggle-series') {
+      if (!state.pulseSeries) state.pulseSeries = { reach: true, views: true, eng: false };
+      const k = btn.dataset?.series;
+      if (k in state.pulseSeries) state.pulseSeries[k] = !state.pulseSeries[k];
       render();
+      const again = typeof document !== 'undefined' && document.querySelector?.(`[data-action="pulse-toggle-series"][data-series="${k}"]`);
+      if (again && again.focus) again.focus();
       return;
     }
     if (act === 'perf-date-picker') {
@@ -5565,20 +6324,46 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'export-report') {
-      const report = {
-        exported_at: new Date().toISOString(),
-        mode: env.mode,
-        analytics: getAggregatedAnalytics()
-      };
-      if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
-        const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' });
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(blob);
-        a.download = `yuj_analytics_report_${new Date().toISOString().slice(0, 10)}.json`;
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      const analytics = getAggregatedAnalytics();
+      if (!isDemo()) {
+        const params = new URLSearchParams({ days: String(state.perfPeriod || 30) });
+        if (state.perfPlatform && state.perfPlatform !== 'all') params.set('platform', state.perfPlatform);
+        if (state.perfCampaign) params.set('campaign_id', state.perfCampaign);
+        if (state.perfBrand && state.perfBrand !== 'all') params.set('brand_id', state.perfBrand);
+        const res = await fetch(`/api/v1/insights/export.csv?${params.toString()}`, { credentials: 'include' });
+        if (!res.ok) throw new Error('Failed to export analytics CSV');
+        const csvText = await res.text();
+        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
+          const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `yuj_analytics_report_${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        }
+      } else {
+        const rows = [
+          ['platform', 'reach', 'views', 'likes', 'comments', 'shares', 'saved'].join(','),
+          ...(analytics.platformBreakdown || []).map(g => [
+            g.platform || 'instagram',
+            g.reach ?? '',
+            g.views ?? '',
+            g.likes ?? '',
+            g.comments ?? '',
+            g.shares ?? '',
+            g.saved ?? ''
+          ].join(','))
+        ].join('\n');
+        if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
+          const blob = new Blob([rows], { type: 'text/csv;charset=utf-8' });
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = `yuj_analytics_report_${new Date().toISOString().slice(0, 10)}.csv`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        }
       }
-      toast('Analytics report exported.');
+      toast('Analytics CSV report exported.');
       return;
     }
     if (act === 'close-palette') return closeCommandPalette();
@@ -5704,6 +6489,59 @@ async function handleAction(btn) {
     }
     if (act === 'edit-brand-profile') return brandProfileModal(id);
     if (act === 'new-brand') return newBrandModal();
+    if (act === 'assistant-quick-prompt') {
+      state.lastAssistantPrompt = btn.dataset?.prompt || '';
+      const inp = $('aiAssistantPrompt');
+      if (inp) inp.value = state.lastAssistantPrompt;
+      return;
+    }
+    if (act === 'approve-strategy') {
+      if (isDemo()) return toast('Strategy approved in Demo mode.');
+      await gatewayFetch(`/api/v1/intelligence/strategies/${encodeURIComponent(id)}/approve`, { method: 'POST', body: '{}' });
+      await refreshAll(true);
+      toast('Marketing strategy approved.');
+      return;
+    }
+    if (act === 'generate-recommendations') {
+      if (isDemo()) {
+        const l = computeDemoLearning(id);
+        state.intelRecommendations = (l.recommendations || []).map((txt, idx) => ({
+          id: `demo-rec-${idx}`, brand_id: id, category: 'topic_explore', title: 'Performance Insight', recommendation: txt, confidence_level: l.confidence_level || 'low', status: 'pending'
+        }));
+        return render();
+      }
+      state.intelRecommendations = await gatewayFetch(`/api/v1/intelligence/recommendations/generate?brand_id=${encodeURIComponent(id)}`, { method: 'POST', body: '{}' });
+      render();
+      toast(`Generated ${state.intelRecommendations.length} recommendation(s).`);
+      return;
+    }
+    if (act === 'apply-recommendation' || act === 'dismiss-recommendation') {
+      const actionType = act === 'apply-recommendation' ? 'apply' : 'dismiss';
+      if (isDemo()) {
+        const target = (state.intelRecommendations || []).find(r => r.id === id);
+        if (target) target.status = actionType === 'apply' ? 'applied' : 'dismissed';
+        return render();
+      }
+      await gatewayFetch(`/api/v1/intelligence/recommendations/${encodeURIComponent(id)}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: actionType })
+      });
+      state.intelRecommendations = await gatewayFetch('/api/v1/intelligence/recommendations');
+      render();
+      toast(`Recommendation ${actionType === 'apply' ? 'applied' : 'dismissed'}.`);
+      return;
+    }
+    if (act === 'run-approved-automation') {
+      const readyIds = state.accounts.filter(a => a.ready && (a.brand === id || a.brand_id === id)).map(a => a.id);
+      if (isDemo()) return toast('Demo mode: Level 3 scheduler runs only against Live approved posts.');
+      const res = await gatewayFetch('/api/v1/intelligence/automation/run', {
+        method: 'POST',
+        body: JSON.stringify({ brand_id: id, account_ids: readyIds })
+      });
+      await refreshAll(true);
+      toast(`Level 3 scheduler queued ${res.scheduled_count} approved post(s).`);
+      return;
+    }
     if (act === 'switch-caption-style') {
       const st = btn.dataset?.style || 'educational';
       state.selectedCaptionStyle = st;
@@ -5832,8 +6670,99 @@ async function handleAction(btn) {
       return navigate('creative');
     }
     if (act === 'schedule') return scheduleModal(id);
+    if (act === 'open-bulk-schedule') return bulkScheduleModal();
     if (act === 'upload-draft') return uploadModal();
     if (act === 'calendar-job') return jobModal(id);
+    if (act === 'connect-social-oauth') {
+      const plat = btn.dataset?.platform || 'instagram';
+      if (isDemo()) return toast(`${plat.toUpperCase()} official OAuth requires Live mode on backend.`, 'info');
+      const res = await gatewayFetch(`/api/v1/social/${encodeURIComponent(plat)}/oauth/start`, {
+        method: 'POST',
+        body: JSON.stringify({ brand_id: state.brandFilter !== 'all' ? state.brandFilter : null })
+      });
+      if (res?.authorization_url && typeof window !== 'undefined' && window.location) {
+        window.location.href = res.authorization_url;
+      }
+      return;
+    }
+    if (act === 'check-account-health') {
+      const rep = await gatewayFetch(`/api/v1/accounts/${encodeURIComponent(id)}/health`);
+      await refreshAll(true);
+      toast(`${rep.platform.toUpperCase()} account health: ${rep.health_status}`);
+      return;
+    }
+    if (act === 'refresh-account-token') {
+      const res = await gatewayFetch(`/api/v1/accounts/${encodeURIComponent(id)}/refresh-token`, { method: 'POST', body: '{}' });
+      await refreshAll(true);
+      toast(`Token refreshed for ${res.platform || 'social'} account.`);
+      return;
+    }
+    if (act === 'duplicate-content') {
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const src = d.content.find(c => c.id === id);
+          if (src) {
+            d.content.unshift({
+              ...src,
+              id: rid('draft'),
+              status: 'draft',
+              current_version: 1,
+              created_at: new Date().toISOString()
+            });
+          }
+        }, 'Content duplicated into new Draft');
+      }
+      await gatewayFetch(`/api/v1/content/${encodeURIComponent(id)}/duplicate`, { method: 'POST', body: '{}' });
+      closeModal();
+      await refreshAll(true);
+      toast('Content duplicated into new Draft.');
+      return;
+    }
+    if (act === 'request-changes') {
+      const feedback = typeof window !== 'undefined' && window.prompt ? window.prompt('Describe required revisions for this draft:', 'Please refine copy and verify visual specs.') : 'Changes requested by reviewer';
+      if (feedback === null) return;
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const item = d.content.find(c => c.id === id);
+          if (item) {
+            item.status = 'changes_requested';
+            item.rejection_reason = feedback;
+          }
+        }, 'Revisions requested');
+      }
+      await gatewayFetch(`/api/v1/content/${encodeURIComponent(id)}/request-changes`, {
+        method: 'POST',
+        body: JSON.stringify({ comment: feedback })
+      });
+      closeModal();
+      await refreshAll(true);
+      toast('Revisions requested from author.');
+      return;
+    }
+    if (act === 'retry-job') {
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const j = d.jobs.find(x => x.id === id);
+          if (j) {
+            j.status = 'scheduled';
+            j.error = null;
+          }
+        }, 'Publish job requeued');
+      }
+      await gatewayFetch(`/api/v1/jobs/${encodeURIComponent(id)}/retry`, { method: 'POST', body: '{}' });
+      closeModal();
+      await refreshAll(true);
+      toast('Publish job requeued for worker execution.');
+      return;
+    }
+    if (act === 'reconcile-job') {
+      if (isDemo()) return toast('Demo jobs do not require live reconciliation.');
+      await gatewayFetch(`/api/v1/jobs/${encodeURIComponent(id)}/reconcile`, { method: 'POST', body: '{}' });
+      closeModal();
+      await refreshAll(true);
+      toast('Reconciliation check finished.');
+      return;
+    }
     if (act === 'calendar-view-mode') {
       state.calendarViewMode = btn.dataset?.mode || 'month';
       return render();
@@ -6228,6 +7157,8 @@ async function handleForm(form) {
     if (form.id === 'brandProfileForm') {
       const brandId = form.dataset?.brandId;
       const splitLines = v => String(v || '').split(/[\r\n,]+/).map(x => x.trim()).filter(Boolean);
+      const approvalRequired = !!obj.approval_required;
+      const preferredCategories = splitLines(obj.preferred_categories);
       const profilePayload = {
         identity_summary: String(obj.identity_summary || '').trim(),
         target_audience: String(obj.target_audience || '').trim(),
@@ -6241,18 +7172,100 @@ async function handleForm(form) {
         brand_colors: splitLines(obj.brand_colors),
         logo_url: String(obj.logo_url || '').trim() || null,
         content_restrictions: String(obj.content_restrictions || '').trim(),
-        preferred_language: obj.preferred_language || 'en'
+        preferred_language: obj.preferred_language || 'en',
+        unique_selling_propositions: String(obj.unique_selling_propositions || '').split(/\r?\n/).map(x => x.trim()).filter(Boolean),
+        brand_guidelines: String(obj.brand_guidelines || '').trim(),
+        positioning: String(obj.positioning || '').trim(),
+        geographic_market: String(obj.geographic_market || '').trim(),
+        customer_personas: splitLines(obj.customer_personas),
+        marketing_objectives: splitLines(obj.marketing_objectives)
       };
       if (isDemo()) {
         return mutateDemo(d => {
           const target = (d.brands || []).find(b => b.id === brandId || b.slug === brandId);
-          if (target) target.profile = { ...(target.profile || {}), ...profilePayload, configured: true };
-        }, 'Brand profile saved (strictly isolated)');
+          if (target) {
+            target.approval_required = approvalRequired;
+            target.preferred_categories = preferredCategories;
+            target.profile = { ...(target.profile || {}), ...profilePayload, configured: true };
+          }
+        }, 'Brand profile & settings saved (strictly isolated)');
       }
-      await gatewayFetch(`/api/v1/brands/${encodeURIComponent(brandId)}/profile`, { method: 'PUT', body: JSON.stringify(profilePayload) });
+      await gatewayFetch(`/api/v1/brands/${encodeURIComponent(brandId)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ approval_required: approvalRequired, preferred_categories: preferredCategories, profile: profilePayload })
+      });
       closeModal();
       await refreshAll(true);
-      toast('Brand intelligence profile saved.');
+      toast('Brand settings & intelligence profile saved.');
+      return;
+    }
+
+    if (form.id === 'aiAssistantForm') {
+      const brandId = form.dataset?.brandId || null;
+      const promptTxt = String(obj.prompt || '').trim();
+      state.lastAssistantPrompt = promptTxt;
+      if (isDemo()) {
+        const l = computeDemoLearning(brandId);
+        state.assistantResult = {
+          detected_intent: 'demo_intelligence',
+          action_taken: 'advisory_only',
+          estimated_tokens: 180,
+          summary: `Demo Assistant grounded in ${brandName(brandId)}: confidence is '${l.confidence_level || 'low'}'. ${l.recommendations?.[0] || ''}`
+        };
+        return render();
+      }
+      state.assistantResult = await gatewayFetch('/api/v1/intelligence/assistant', {
+        method: 'POST',
+        body: JSON.stringify({ prompt: promptTxt, brand_id: brandId, execute_action: !!obj.execute_action })
+      });
+      await refreshAll(true);
+      render();
+      toast('AI Assistant response ready.');
+      return;
+    }
+
+    if (form.id === 'automationPolicyForm') {
+      const brandId = form.dataset?.brandId;
+      const policy = {
+        automation_level: Number(obj.automation_level || 2),
+        min_quality_score: Number(obj.min_quality_score || 0),
+        daily_post_cap: Number(obj.daily_post_cap || 3),
+        allowed_platforms: ['instagram', 'facebook', 'linkedin', 'youtube'],
+        require_human_strategy_approval: !!obj.require_human_strategy_approval
+      };
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const b = (d.brands || []).find(x => x.id === brandId || x.slug === brandId);
+          if (b) b.profile = { ...(b.profile || {}), automation_level: policy.automation_level, automation_policy: policy };
+        }, `Saved Level ${policy.automation_level} automation policy`);
+      }
+      await gatewayFetch(`/api/v1/intelligence/automation/${encodeURIComponent(brandId)}`, {
+        method: 'PUT',
+        body: JSON.stringify(policy)
+      });
+      await refreshAll(true);
+      render();
+      toast(`Automation Level ${policy.automation_level} saved.`);
+      return;
+    }
+
+    if (form.id === 'competitorForm') {
+      const brandId = form.dataset?.brandId;
+      const themes = String(obj.content_themes || '').split(',').map(x => x.trim()).filter(Boolean);
+      if (isDemo()) {
+        state.intelDashboard = state.intelDashboard || { competitor_intelligence: { benchmarks: [], content_opportunities: [] } };
+        state.intelDashboard.competitor_intelligence.benchmarks.unshift({
+          competitor_name: obj.competitor_name, platform: 'instagram', content_themes: themes, source_type: 'operator_observed'
+        });
+        return render();
+      }
+      await gatewayFetch('/api/v1/intelligence/competitors', {
+        method: 'POST',
+        body: JSON.stringify({ brand_id: brandId, competitor_name: String(obj.competitor_name).trim(), handle: String(obj.handle || '').trim(), content_themes: themes })
+      });
+      state.intelDashboard = await gatewayFetch(`/api/v1/intelligence/dashboard?brand_id=${encodeURIComponent(brandId)}`);
+      render();
+      toast('Public competitor benchmark added.');
       return;
     }
 
@@ -6451,7 +7464,7 @@ async function handleForm(form) {
     if (form.id === 'reviewForm') {
       const id = form.dataset?.id;
       const c = state.content.find(c => c.id === id);
-      if (!c || c.status !== 'draft') throw new Error('Only drafts are editable');
+      if (!c || (c.status !== 'draft' && c.status !== 'changes_requested')) throw new Error('Only editable drafts may be saved');
       const tagsRaw = String(obj.hashtags || '').trim();
       const hashtags = tagsRaw ? tagsRaw.split(/[\s,]+/).filter(Boolean).map(t => t.startsWith('#') ? t : `#${t}`) : c.hashtags;
       const updatedBrief = c.creative_brief ? {
@@ -6464,6 +7477,8 @@ async function handleForm(form) {
         hashtags
       } : undefined;
       const patch = {
+        content_type: obj.content_type || c.content_type || 'image',
+        category: obj.category || c.category || 'campaign_creative',
         caption: String(obj.caption).trim(),
         hashtags,
         alt_text: String(obj.alt_text || '').trim() || null,
@@ -6475,6 +7490,7 @@ async function handleForm(form) {
           const item = d.content.find(c => c.id === id);
           if (item) {
             Object.assign(item, patch);
+            item.status = 'draft';
             item.current_version = (item.current_version || 1) + 1;
           }
         }, 'New draft version saved');
@@ -6483,6 +7499,86 @@ async function handleForm(form) {
       closeModal();
       await refreshAll(true);
       toast('New draft version saved (prior approval cleared).');
+      return;
+    }
+
+    if (form.id === 'creativeSlidesForm') {
+      const title = String(obj.title || '').trim();
+      const slides = String(obj.slides_text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+      if (isDemo()) {
+        return toast(`Demo preview: generated ${slides.length >= 2 ? slides.length + ' carousel slides' : '1280x720 thumbnail'} for "${title}".`);
+      }
+      if (slides.length >= 2) {
+        const res = await gatewayFetch('/api/v1/creative/carousel-slides', {
+          method: 'POST',
+          body: JSON.stringify({ brand_id: obj.brand_id || null, title, slides, preset: obj.preset || 'instagram_portrait' })
+        });
+        toast(`Generated ${res.slide_count} branded carousel slide assets (${res.dimensions}).`);
+      } else {
+        const res = await gatewayFetch('/api/v1/creative/thumbnail', {
+          method: 'POST',
+          body: JSON.stringify({ brand_id: obj.brand_id || null, title, subtitle: slides[0] || '' })
+        });
+        toast(`Generated thumbnail asset ${res.asset?.id || ''} (${res.dimensions}).`);
+      }
+      await refreshAll(true);
+      return;
+    }
+
+    if (form.id === 'creativeResizeForm') {
+      if (isDemo()) return toast(`Demo preview: resized asset for ${obj.preset}.`);
+      const res = await gatewayFetch('/api/v1/creative/transform-image', {
+        method: 'POST',
+        body: JSON.stringify({
+          media_asset_id: String(obj.media_asset_id || '').trim(),
+          preset: obj.preset || 'instagram_portrait',
+          headline_overlay: String(obj.headline_overlay || '').trim() || null
+        })
+      });
+      await refreshAll(true);
+      toast(`Resized asset saved (${res.dimensions}): ${res.asset?.id || ''}`);
+      return;
+    }
+
+    if (form.id === 'bulkScheduleForm') {
+      const contentIds = fd.getAll('content_ids');
+      const accountIds = fd.getAll('account_ids');
+      if (!contentIds.length || !accountIds.length) throw new Error('Select at least one approved post and one target account');
+      const baseMs = new Date(obj.start_at).getTime();
+      const gapMs = Math.max(1, Number(obj.interval_hours || 24)) * 3600000;
+      if (!Number.isFinite(baseMs) || baseMs < Date.now() + 10000) throw new Error('Start time must be in the future');
+      const items = contentIds.map((cid, idx) => ({
+        content_id: cid,
+        account_ids: accountIds,
+        scheduled_at: new Date(baseMs + idx * gapMs).toISOString(),
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata'
+      }));
+      if (isDemo()) {
+        return mutateDemo(d => {
+          items.forEach(entry => {
+            entry.account_ids.forEach(accId => {
+              const acc = d.accounts.find(a => a.id === accId);
+              d.jobs.unshift({
+                id: rid('post'),
+                content_id: entry.content_id,
+                account_id: accId,
+                platform: acc?.platform || 'instagram',
+                status: 'scheduled',
+                run_at: entry.scheduled_at,
+                created_at: new Date().toISOString()
+              });
+            });
+          });
+        }, `Bulk scheduled ${items.length} content item(s)`);
+      }
+      const res = await gatewayFetch('/api/v1/calendar/bulk-schedule', {
+        method: 'POST',
+        body: JSON.stringify({ items })
+      });
+      closeModal();
+      await refreshAll(true);
+      if (state.page === 'calendar') await loadCalendar();
+      toast(`Bulk scheduled ${res.scheduled_count} publishing job(s).`);
       return;
     }
 
@@ -6784,6 +7880,20 @@ if (typeof document !== 'undefined') {
   });
 
   document.addEventListener('change', ev => {
+    if (ev.target.id === 'intelHubBrandSelect') {
+      state.intelBrand = ev.target.value;
+      if (!isDemo() && state.intelBrand) {
+        gatewayFetch(`/api/v1/intelligence/dashboard?brand_id=${encodeURIComponent(state.intelBrand)}`)
+          .then(d => { state.intelDashboard = d; state.intelRecommendations = d.recommendations || []; render(); })
+          .catch(err => toast(err.message, 'error'));
+      } else {
+        render();
+      }
+    }
+    if (ev.target.id === 'reviewCategoryFilter') {
+      state.reviewCategoryFilter = ev.target.value;
+      render();
+    }
     if (ev.target.id === 'campaignBrandFilter' || ev.target.id === 'reviewBrandFilter' || ev.target.id === 'calendarBrandFilter') {
       state.brandFilter = ev.target.value;
       render();
@@ -6876,6 +7986,73 @@ if (typeof document !== 'undefined') {
   $('notificationsBtn')?.addEventListener('click', notificationsModal);
   $('commandPaletteTrigger')?.addEventListener('click', openCommandPalette);
 
+  document.addEventListener('dragstart', ev => {
+    const chip = ev.target?.closest?.('[data-job-id]');
+    if (chip && ev.dataTransfer) {
+      ev.dataTransfer.setData('text/plain', chip.dataset.jobId);
+      ev.dataTransfer.effectAllowed = 'move';
+    }
+  });
+  document.addEventListener('dragover', ev => {
+    if (ev.target?.closest?.('[data-drop-date]')) {
+      ev.preventDefault();
+    }
+  });
+  document.addEventListener('drop', async ev => {
+    const cell = ev.target?.closest?.('[data-drop-date]');
+    if (!cell || !ev.dataTransfer) return;
+    ev.preventDefault();
+    const jobId = ev.dataTransfer.getData('text/plain');
+    const targetIso = cell.dataset?.dropDate;
+    if (!jobId || !targetIso) return;
+    const job = [...(state.calendarEntries || []), ...state.jobs].find(x => x.id === jobId);
+    if (!job || !['scheduled', 'held'].includes(job.status)) {
+      return toast('Only scheduled jobs can be drag-rescheduled', 'error');
+    }
+    const prev = new Date(job.run_at || Date.now());
+    const nextDate = new Date(targetIso);
+    nextDate.setHours(Number.isFinite(prev.getHours()) ? prev.getHours() : 18, Number.isFinite(prev.getMinutes()) ? prev.getMinutes() : 0, 0, 0);
+    if (nextDate.getTime() < Date.now() + 10000) {
+      return toast('Drop target time must be in the future', 'error');
+    }
+    try {
+      if (isDemo()) {
+        mutateDemo(d => {
+          const item = d.jobs.find(x => x.id === jobId);
+          if (item) item.run_at = nextDate.toISOString();
+        }, 'Job rescheduled via drag & drop');
+      } else {
+        await sendJSON(`/v1/jobs/${encodeURIComponent(jobId)}/reschedule`, { scheduled_at: nextDate.toISOString() });
+        await refreshAll(true);
+        await loadCalendar();
+        toast('Publish job rescheduled.');
+      }
+    } catch (err) {
+      toast(err.message, 'error');
+    }
+  });
+
+  // Non-native role="button" elements (KPI cards, chart points) must respond to Enter and Space.
+  document.addEventListener('keydown', ev => {
+    const el = ev.target;
+    if (!el || el.tagName === 'BUTTON' || el.tagName === 'A' || el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT') return;
+    const pt = el.closest?.('.pulse-point-group');
+    if (pt && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
+      const all = Array.from(pt.parentElement.querySelectorAll('.pulse-point-group'));
+      const next = all[all.indexOf(pt) + (ev.key === 'ArrowRight' ? 1 : -1)];
+      if (next) { ev.preventDefault(); next.focus(); }
+      return;
+    }
+    if ((ev.key === 'Enter' || ev.key === ' ') && el.getAttribute?.('role') === 'button' && el.dataset?.action) {
+      ev.preventDefault();
+      el.click();
+    }
+  });
+  document.addEventListener('focusin', ev => {
+    const g = ev.target?.closest?.('.pulse-point-group');
+    if (g) ccShowPulsePoint(g);
+  });
+
   document.addEventListener('keydown', ev => {
     const tab = ev.target?.closest?.('[role="tab"]');
     if (tab && (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft')) {
@@ -6909,24 +8086,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('mousemove', ev => {
     // Interactive point hover tracking
     const pulsePoint = ev.target.closest('[data-action="pulse-hover-point"]');
-    if (pulsePoint) {
-      const date = pulsePoint.dataset.date;
-      const reach = pulsePoint.dataset.reach;
-      const views = pulsePoint.dataset.views;
-      const x = parseFloat(pulsePoint.dataset.x);
-      const y = parseFloat(pulsePoint.dataset.y);
-      const tooltip = $('pulseTooltipBox');
-      if (tooltip) {
-        tooltip.style.left = `${Math.max(12, Math.min(88, (x / 1000) * 100))}%`;
-        tooltip.style.top = `${Math.max(12, y - 48)}px`;
-        const dtEl = $('pulseTooltipDate');
-        if (dtEl) dtEl.textContent = date;
-        const rEl = $('pulseTooltipReach');
-        if (rEl) rEl.textContent = formatNumber(Number(reach));
-        const vEl = $('pulseTooltipViews');
-        if (vEl) vEl.textContent = formatNumber(Number(views));
-      }
-    }
+    if (pulsePoint && !pulsePoint.classList.contains('is-active')) ccShowPulsePoint(pulsePoint);
 
     const perfPoint = ev.target.closest('[data-action="perf-hover-point"]');
     if (perfPoint) {

@@ -102,7 +102,7 @@ async function testSuite() {
   // Test empty state
   state.insights = { time_series: [], groups: [], posts: [] };
   const emptyChart = renderPulseChart();
-  if (!emptyChart.includes('No Telemetry Recorded')) throw Error('Pulse chart did not render empty state');
+  if (!emptyChart.includes('cc-empty-chart') || !emptyChart.includes('Waiting for metrics from Meta')) throw Error('Pulse chart did not render empty state');
   console.log('   ✓ Pulse empty state rendered correctly');
 
   // Test error state

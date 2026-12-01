@@ -38,3 +38,11 @@ The design uses no remote CSS/JavaScript libraries and no downloadable font file
 The current engine15 adapter is a single-image deterministic canvas renderer. Diffusion, automatic multi-variant generation and statistical experiment optimization are **future services**. Variant visual direction cards inside Creative Lab are interface concepts only, and all preview-data modes are labeled as such. No UI button calls a nonexistent diffusion endpoint or invents a final performance score.
 
 **Future visual upgrade:** Once approved brand profiles and governed `creative.variant_generated` events exist, replace direction concepts with actual immutable variant groups. Add per-variant human selection, QA provenance, usage/cost limits and only then performance comparisons with appropriate attribution quality.
+
+## Command Center redesign layer (`redesign.css`)
+
+The futuristic dark theme is an additive stylesheet loaded after `styles.css`; remove its `<link>` in `index.html` to revert. Dark tokens: background `#090D14`, secondary `#121B29`, card `#151E2B`, border `#263449`, text `#F4F7FB` / `#91A0B5`, orange `#FF762E`, AI cyan `#00E5C0`, analytics purple `#A78BFA`. The light theme keeps its own values.
+
+Typography: Space Grotesk (headings, numbers), Inter (body), JetBrains Mono (labels, timestamps), loaded from Google Fonts with system fallbacks. This is the one remote stylesheet besides the Tailwind CDN already in use; to self-host, download the woff2 files and replace the `<link>` with `@font-face` rules.
+
+Data rules for the dashboard: KPI rings are real ratios (active/total, drafts/content, in-flight/jobs, scheduled/jobs); trends are real 7-day counts from timestamps and show "No history yet" when none exist; AI Copilot insights are rule-based, computed locally, and each shows its evidence. No value is invented.

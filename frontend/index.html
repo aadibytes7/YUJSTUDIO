@@ -3,10 +3,14 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <meta name="theme-color" content="#111318" />
+  <meta name="theme-color" content="#090D14" />
   <title>YUJ Studio — Marketing Intelligence OS</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23171A20' stroke='%23F28C45' stroke-width='2'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='38' font-family='-apple-system,BlinkMacSystemFont,sans-serif' font-weight='800' fill='%23F28C45'%3EY%3C/text%3E%3Ccircle cx='46' cy='18' r='4' fill='%2351B9AD'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" />
   <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="redesign.css" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     if (window.tailwind) {
@@ -28,6 +32,7 @@
   <script type="module" src="src/main.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#appView">Skip to main content</a>
   <div class="shell" id="appShell">
     <!-- Collapsible Sidebar -->
     <aside class="sidebar" id="sidebar" aria-label="Main navigation">
@@ -105,7 +110,11 @@
 
         <div class="sidebar-nav-label second-label">INTELLIGENCE & OPERATIONS</div>
         <nav class="nav-group">
-          <button class="nav-item sidebar-stagger-item group" data-page="analytics" type="button" style="--item-idx: 7;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
+          <button class="nav-item sidebar-stagger-item group" data-page="intelligence" type="button" style="--item-idx: 7;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
+            <i data-icon="zap"></i>
+            <span class="nav-label">AI Intelligence</span>
+          </button>
+          <button class="nav-item sidebar-stagger-item group" data-page="analytics" type="button" style="--item-idx: 8;" whileHover='{"x": 4}' whileTap='{"scale": 0.98}' data-motion-item>
             <i data-icon="chart"></i>
             <span class="nav-label">Performance</span>
           </button>
