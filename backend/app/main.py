@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
+import os
 import secrets
 import time
 from pathlib import Path
@@ -55,9 +57,29 @@ from app.services.workspace_service import WorkspaceService
 
 def _resolve_frontend_dir() -> Path:
     here = Path(__file__).resolve().parents[1]  # backend/
-    if (here.parent / "frontend" / "index.html").exists():
-        return here.parent / "frontend"
+    repo_root = here.parent
+    override = os.getenv("YUJ_FRONTEND_DIR", "").strip()
+    if override:
+        custom = Path(override).expanduser().resolve()
+        if (custom / "index.html").is_file():
+            return custom
+    legacy_flag = os.getenv("YUJ_FRONTEND_LEGACY", "").strip().lower() in ("1", "true", "yes")
+    legacy_dir = repo_root / "frontend"
+    flutter_web_dir = repo_root / "frontend_flutter" / "build" / "web"
+    if legacy_flag and (legacy_dir / "index.html").is_file():
+        return legacy_dir
+    if (flutter_web_dir / "index.html").is_file():
+        return flutter_web_dir
+    if (legacy_dir / "index.html").is_file():
+        return legacy_dir
     return here
+
+
+def _resolve_uploads_dir(frontend_dir: Path) -> Path:
+    repo_root = Path(__file__).resolve().parents[2]
+    if (repo_root / "frontend").is_dir():
+        return repo_root / "frontend" / "uploads"
+    return frontend_dir / "uploads"
 
 
 def _configure_logging(config: Config) -> logging.Logger:
@@ -75,7 +97,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     logger = _configure_logging(config)
 
     frontend_dir = _resolve_frontend_dir()
-    uploads_dir = frontend_dir / "uploads"
+    uploads_dir = _resolve_uploads_dir(frontend_dir)
     uploads_dir.mkdir(parents=True, exist_ok=True)
 
     db = DatabaseManager(config.effective_database_url)
@@ -179,12 +201,12 @@ def create_app(settings: Config | None = None) -> FastAPI:
             connect_extra += f" {config.supabase_url.rstrip('/')}"
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdn.tailwindcss.com; "
+            "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.tailwindcss.com; "
             "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
             "font-src 'self' https://fonts.gstatic.com data:; "
             "img-src 'self' data: blob: https:; "
             "media-src 'self' blob: https:; "
-            f"connect-src 'self' {connect_extra}; "
+            f"connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com {connect_extra}; "
             "object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
         )
         if request.url.path.startswith("/api/"):
@@ -204,41 +226,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
             )
         return response
 
-    # Public static frontend files
-    @app.get("/")
-    async def home():
-        return FileResponse(frontend_dir / "index.html", media_type="text/html", headers={"Cache-Control": "no-store"})
-
-    @app.get("/styles.css")
-    async def stylesheet():
-        return FileResponse(frontend_dir / "styles.css", media_type="text/css")
-
-    @app.get("/redesign.css")
-    async def redesign_stylesheet():
-        return FileResponse(frontend_dir / "redesign.css", media_type="text/css", headers={"Cache-Control": "no-cache"})
-
-    @app.get("/app.js")
-    async def javascript():
-        return FileResponse(frontend_dir / "app.js", media_type="text/javascript", headers={"Cache-Control": "no-cache"})
-
-    @app.get("/engine15.html")
-    async def engine15():
-        return FileResponse(frontend_dir / "engine15.html", media_type="text/html", headers={"Cache-Control": "no-store"})
-
-    @app.get("/assets/engine15-sample.png")
-    async def sample_image():
-        return FileResponse(frontend_dir / "assets" / "engine15-sample.png", media_type="image/png")
-
-    @app.get("/src/{asset_path:path}")
-    async def serve_frontend_src(asset_path: str):
-        src_root = (frontend_dir / "src").resolve()
-        candidate = (src_root / asset_path).resolve()
-        if not candidate.is_relative_to(src_root) or not candidate.is_file():
-            raise HTTPException(404, "Frontend module not found")
-        media_type = "text/javascript" if candidate.suffix in (".js", ".mjs") else "text/css" if candidate.suffix == ".css" else "application/octet-stream"
-        return FileResponse(candidate, media_type=media_type, headers={"Cache-Control": "no-cache"})
-
-    # Register modular routers
+    # Register modular API, health, media, and webhook routers FIRST (strict precedence over SPA fallback)
     app.include_router(health.router)
     app.include_router(auth_router.router)
     app.include_router(workspaces.router)
@@ -256,6 +244,60 @@ def create_app(settings: Config | None = None) -> FastAPI:
     app.include_router(creative.router)
     app.include_router(webhooks.router)
     app.include_router(proxy.router)
+
+    # Static frontend assets & SPA fallback (Flutter Web in production, vanilla frontend as fallback)
+    frontend_root = frontend_dir.resolve()
+    mimetypes.add_type("application/wasm", ".wasm")
+    mimetypes.add_type("text/javascript", ".mjs")
+    _static_asset_exts = {
+        ".js", ".mjs", ".css", ".map", ".wasm", ".png", ".jpg", ".jpeg",
+        ".webp", ".svg", ".ico", ".json", ".ttf", ".otf", ".woff", ".woff2",
+        ".txt", ".xml", ".html",
+    }
+    _no_cache_files = {
+        "index.html",
+        "flutter_bootstrap.js",
+        "flutter_service_worker.js",
+        "main.dart.js",
+        "version.json",
+        "app.js",
+    }
+
+    @app.get("/")
+    async def home():
+        return FileResponse(
+            frontend_root / "index.html",
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/{asset_path:path}")
+    async def serve_frontend_spa(asset_path: str):
+        clean_path = asset_path.lstrip("/")
+        if clean_path.startswith(("api/", "health/", "uploads/")) or clean_path in ("api", "health", "uploads"):
+            raise HTTPException(404, "Not found")
+
+        candidate = (frontend_root / clean_path).resolve()
+        if candidate.is_relative_to(frontend_root) and candidate.is_file():
+            guessed_type, _ = mimetypes.guess_type(str(candidate))
+            headers = {"Cache-Control": "no-cache"} if candidate.name in _no_cache_files else {}
+            return FileResponse(
+                candidate,
+                media_type=guessed_type or "application/octet-stream",
+                headers=headers,
+            )
+
+        if Path(clean_path).suffix.lower() in _static_asset_exts:
+            raise HTTPException(404, "Static asset not found")
+
+        index_file = frontend_root / "index.html"
+        if not index_file.is_file():
+            raise HTTPException(404, "Frontend entrypoint not found")
+        return FileResponse(
+            index_file,
+            media_type="text/html",
+            headers={"Cache-Control": "no-store"},
+        )
 
     return app
 

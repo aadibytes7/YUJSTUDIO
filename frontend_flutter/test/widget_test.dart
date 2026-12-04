@@ -192,5 +192,40 @@ void main() {
       expect(find.text('Active Campaigns'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+
+    test('progressive loading isolates partial API failure and clears section flags', () async {
+      final mockClient = MockClient((req) async {
+        if (req.url.path == '/api/config') {
+          return http.Response(jsonEncode({'mode': 'live', 'platform_capabilities': {'instagram': true}}), 200);
+        }
+        if (req.url.path == '/api/session') {
+          return http.Response(jsonEncode({'authenticated': true, 'user': 'Ada', 'csrf': 'csrf-1'}), 200);
+        }
+        if (req.url.path == '/api/social/v1/accounts') {
+          return http.Response(jsonEncode([{'id': 'a1', 'platform': 'instagram', 'handle': '@ada', 'ready': true}]), 200);
+        }
+        if (req.url.path == '/api/social/v1/analytics/overview') {
+          return http.Response('Internal Error', 500);
+        }
+        return http.Response('[]', 200);
+      });
+
+      final vm = StudioViewModel(
+        repository: StudioRepository(api: YujApiService(client: mockClient)),
+      );
+      await vm.initialize();
+
+      expect(vm.backendReachable, isTrue);
+      expect(vm.snapshot.mode, StudioMode.live);
+      expect(vm.snapshot.accounts.length, 1);
+      expect(vm.hasSectionErrors, isTrue);
+      expect(vm.sectionErrors.containsKey('analytics'), isTrue);
+      expect(vm.loadingAccounts, isFalse);
+      expect(vm.loadingCampaigns, isFalse);
+      expect(vm.loadingPipeline, isFalse);
+      expect(vm.loadingAnalytics, isFalse);
+      expect(vm.loadingKpis, isFalse);
+      expect(vm.isLoading, isFalse);
+    });
   });
 }

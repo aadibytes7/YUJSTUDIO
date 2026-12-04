@@ -24,11 +24,16 @@ class YujApiService {
     return Uri.parse('${baseUrl.replaceFirst(RegExp(r'/+$'), '')}$normalized');
   }
 
-  Future<Map<String, dynamic>> getJson(String path) async {
-    final response = await _client.get(
-      _uri(path),
-      headers: const {'Accept': 'application/json'},
-    );
+  Future<Map<String, dynamic>> getJson(
+    String path, {
+    Duration timeout = const Duration(seconds: 10),
+  }) async {
+    final response = await _client
+        .get(
+          _uri(path),
+          headers: const {'Accept': 'application/json'},
+        )
+        .timeout(timeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException(response.statusCode, 'GET $path failed');
     }
@@ -43,6 +48,7 @@ class YujApiService {
     String path,
     Map<String, dynamic> body, {
     String? csrfOverride,
+    Duration timeout = const Duration(seconds: 12),
   }) async {
     final token = csrfOverride ?? csrfToken;
     final headers = <String, String>{
@@ -50,11 +56,13 @@ class YujApiService {
       'Content-Type': 'application/json; charset=UTF-8',
       if (token.isNotEmpty) 'X-CSRF-Token': token,
     };
-    final response = await _client.post(
-      _uri(path),
-      headers: headers,
-      body: jsonEncode(body),
-    );
+    final response = await _client
+        .post(
+          _uri(path),
+          headers: headers,
+          body: jsonEncode(body),
+        )
+        .timeout(timeout);
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiException(response.statusCode, 'POST $path failed');
     }

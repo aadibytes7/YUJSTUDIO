@@ -42,7 +42,7 @@ async def sync_media_insights(request: Request, account_id: str, remote_media_id
 
 
 @router.get("/overview")
-async def insights_overview(
+def insights_overview(
     request: Request,
     days: int = 30,
     brand_id: str | None = None,

@@ -40,9 +40,8 @@ def test_demo_mode_is_isolated_and_works_without_secrets():
     assert client.get('/').status_code == 200
     assert 'YUJ Studio' in client.get('/').text
     assert client.get('/api/config').json()['mode'] == 'demo'
-    assert client.get('/styles.css').status_code == 200
-    assert client.get('/app.js').status_code == 200
-    assert client.get('/assets/engine15-sample.png').status_code == 200
+    assert client.get('/flutter_bootstrap.js').status_code == 200
+    assert client.get('/main.dart.js').status_code == 200
     assert client.get('/api/social/v1/accounts').status_code == 503
 
 

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 import httpx
 from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from app.config.settings import valid_upstream
 from app.models.entities import Campaign, ContentItem, EditorialPlan, InstagramAccount, MediaAsset, PublishJob
@@ -254,13 +255,32 @@ async def social_proxy(path: str, request: Request):
         brand_access_mode=ctx.brand_access_mode,
     )
 
+    def _query_limit(default: int = 200) -> int:
+        raw = request.query_params.get("limit")
+        if not raw:
+            return default
+        try:
+            return max(1, min(int(raw), 500))
+        except ValueError:
+            return default
+
     if request.method == "GET" and route == "/v1/accounts":
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            return [_serialize_account(a) for a in list_owned(db, InstagramAccount, ctx.user_id, **scope_kw)]
+        limit = _query_limit(200)
+
+        def _get_accounts():
+            with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+                return [_serialize_account(a) for a in list_owned(db, InstagramAccount, ctx.user_id, limit=limit, **scope_kw)]
+
+        return await run_in_threadpool(_get_accounts)
 
     if request.method == "GET" and route in ("/v1/campaigns", "/campaigns"):
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            return [serialize_campaign(c) for c in list_owned(db, Campaign, ctx.user_id, **scope_kw)]
+        limit = _query_limit(200)
+
+        def _get_campaigns():
+            with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+                return [serialize_campaign(c) for c in list_owned(db, Campaign, ctx.user_id, limit=limit, **scope_kw)]
+
+        return await run_in_threadpool(_get_campaigns)
 
     if request.method == "POST" and route in ("/v1/campaigns", "/campaigns"):
         _require_cap("create_edit")
@@ -400,8 +420,13 @@ async def social_proxy(path: str, request: Request):
             return JSONResponse(_serialize_plan(plan), status_code=201)
 
     if request.method == "GET" and route == "/v1/content":
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            return [serialize_content(c) for c in list_owned(db, ContentItem, ctx.user_id, **scope_kw)]
+        limit = _query_limit(200)
+
+        def _get_content():
+            with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+                return [serialize_content(c) for c in list_owned(db, ContentItem, ctx.user_id, limit=limit, **scope_kw)]
+
+        return await run_in_threadpool(_get_content)
 
     if request.method == "POST" and route == "/v1/content":
         _require_cap("create_edit")
@@ -532,8 +557,13 @@ async def social_proxy(path: str, request: Request):
         return [serialize_job(j) for j in jobs]
 
     if request.method == "GET" and route in ("/v1/jobs", "/v1/calendar"):
-        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
-            return [serialize_job(j) for j in list_owned(db, PublishJob, ctx.user_id, **scope_kw)]
+        limit = _query_limit(250)
+
+        def _get_jobs():
+            with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+                return [serialize_job(j) for j in list_owned(db, PublishJob, ctx.user_id, limit=limit, **scope_kw)]
+
+        return await run_in_threadpool(_get_jobs)
 
     if request.method == "POST" and route.startswith("/v1/jobs/") and route.endswith("/reschedule"):
         _require_cap("schedule_publish")
@@ -569,25 +599,29 @@ async def social_proxy(path: str, request: Request):
     if request.method == "GET" and route == "/v1/ops/overview":
         from app.routers.campaigns import ops_overview
 
-        return await ops_overview(request)
+        return await run_in_threadpool(ops_overview, request)
 
     if request.method == "GET" and route == "/v1/analytics/overview":
         days = int(request.query_params.get("days", "30"))
-        max_days = 90
-        if ctx.workspace_id:
-            usage = request.app.state.billing.get_workspace_usage(ctx.workspace_id)
-            max_days = int(usage["limits"].get("analytics_history_days") or 30)
-        return request.app.state.insights.get_overview(
-            user_id=ctx.user_id,
-            days=max(1, min(days, max_days)),
-            workspace_id=ctx.workspace_id,
-            allowed_brand_ids=ctx.allowed_brand_ids,
-            brand_access_mode=ctx.brand_access_mode,
-            brand_id=request.query_params.get("brand_id"),
-            platform=request.query_params.get("platform"),
-            account_id=request.query_params.get("account_id"),
-            campaign_id=request.query_params.get("campaign_id"),
-        )
+
+        def _get_analytics():
+            max_days = 90
+            if ctx.workspace_id:
+                usage = request.app.state.billing.get_workspace_usage(ctx.workspace_id)
+                max_days = int(usage["limits"].get("analytics_history_days") or 30)
+            return request.app.state.insights.get_overview(
+                user_id=ctx.user_id,
+                days=max(1, min(days, max_days)),
+                workspace_id=ctx.workspace_id,
+                allowed_brand_ids=ctx.allowed_brand_ids,
+                brand_access_mode=ctx.brand_access_mode,
+                brand_id=request.query_params.get("brand_id"),
+                platform=request.query_params.get("platform"),
+                account_id=request.query_params.get("account_id"),
+                campaign_id=request.query_params.get("campaign_id"),
+            )
+
+        return await run_in_threadpool(_get_analytics)
 
     if request.method == "GET" and route == "/v1/production/status":
         return {"renderer_configured": bool(cfg.renderer_base_url), "counts": {}}

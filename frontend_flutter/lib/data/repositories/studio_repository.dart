@@ -35,6 +35,24 @@ class BestWindowResult {
   final String avgEngagementPct;
 }
 
+class StudioSessionState {
+  const StudioSessionState({
+    required this.backendReachable,
+    required this.isLive,
+    required this.needsLogin,
+    this.userName = 'Workspace Admin',
+    this.workspaceName = 'YUJ Ecosystem',
+    this.platformCapabilities = const {},
+  });
+
+  final bool backendReachable;
+  final bool isLive;
+  final bool needsLogin;
+  final String userName;
+  final String workspaceName;
+  final Map<String, bool> platformCapabilities;
+}
+
 class StudioLoadResult {
   const StudioLoadResult({
     required this.snapshot,
@@ -51,6 +69,91 @@ class StudioRepository {
   StudioRepository({required this.api});
 
   final YujApiService api;
+
+  Future<StudioSessionState> fetchSessionState() async {
+    try {
+      final cfg = await api.getJson(
+        '/api/config',
+        timeout: const Duration(seconds: 6),
+      );
+      final caps = _parseCaps(cfg['platform_capabilities']);
+      final isLive = cfg['mode'] == 'live';
+      if (!isLive) {
+        return StudioSessionState(
+          backendReachable: true,
+          isLive: false,
+          needsLogin: false,
+          platformCapabilities: caps,
+        );
+      }
+
+      final ses = await api.getJson(
+        '/api/session',
+        timeout: const Duration(seconds: 6),
+      );
+      if (ses['authenticated'] != true) {
+        return StudioSessionState(
+          backendReachable: true,
+          isLive: true,
+          needsLogin: true,
+          platformCapabilities: caps,
+        );
+      }
+      api.csrfToken = (ses['csrf'] ?? '').toString();
+      return StudioSessionState(
+        backendReachable: true,
+        isLive: true,
+        needsLogin: false,
+        userName: (ses['user'] ?? 'Workspace Admin').toString(),
+        workspaceName: (ses['workspace_name'] ?? 'YUJ Ecosystem').toString(),
+        platformCapabilities: caps,
+      );
+    } catch (_) {
+      return const StudioSessionState(
+        backendReachable: false,
+        isLive: false,
+        needsLogin: false,
+      );
+    }
+  }
+
+  Future<List<AccountModel>> fetchAccounts() async {
+    final json = await api.getJson('/api/social/v1/accounts');
+    return _listOf(json, 'accounts').map(AccountModel.fromJson).toList();
+  }
+
+  Future<List<CampaignModel>> fetchCampaigns() async {
+    final json = await api.getJson('/api/social/v1/campaigns?limit=200');
+    return _listOf(json, 'campaigns').map(CampaignModel.fromJson).toList();
+  }
+
+  Future<List<ContentItemModel>> fetchContent() async {
+    final json = await api.getJson('/api/social/v1/content?limit=200');
+    return _listOf(json, 'content').map(ContentItemModel.fromJson).toList();
+  }
+
+  Future<List<PublishJobModel>> fetchJobs() async {
+    final json = await api.getJson('/api/social/v1/jobs?limit=250');
+    return _listOf(json, 'jobs').map(PublishJobModel.fromJson).toList();
+  }
+
+  Future<List<ProductionJobModel>> fetchProductionJobs() async {
+    final json = await api.getJson('/api/social/v1/production/jobs?limit=200');
+    return _listOf(json, 'production').map(ProductionJobModel.fromJson).toList();
+  }
+
+  Future<InsightsSummary> fetchInsights({int periodDays = 30}) async {
+    final insJson = await api.getJson('/api/social/v1/analytics/overview?days=$periodDays');
+    final series = _listOf(insJson, 'time_series').map(TimeSeriesPoint.fromJson).toList();
+    return InsightsSummary(
+      periodDays: (insJson['period_days'] as num?)?.toInt() ?? periodDays,
+      publishedPosts: (insJson['published_posts'] as num?)?.toInt() ?? 0,
+      postsWithInsights: (insJson['posts_with_insights'] as num?)?.toInt() ?? 0,
+      timeSeries: series,
+      platformBreakdown: _parseBreakdown(_listOf(insJson, 'groups')),
+      posts: const [],
+    );
+  }
 
   Future<StudioLoadResult> loadWorkspace({int periodDays = 30}) async {
     try {
@@ -402,6 +505,38 @@ class StudioRepository {
 
     out.sort((a, b) => b.priority.compareTo(a.priority));
     return out;
+  }
+
+  /// Empty live-mode baseline before real API responses arrive.
+  static StudioSnapshot buildEmptySnapshot({
+    StudioMode mode = StudioMode.live,
+    int periodDays = 30,
+    String userName = 'Workspace Admin',
+    String workspaceName = 'YUJ Ecosystem',
+    Map<String, bool> platformCapabilities = const {},
+  }) {
+    return StudioSnapshot(
+      mode: mode,
+      userName: userName,
+      workspaceName: workspaceName,
+      accounts: const [],
+      campaigns: const [],
+      plans: const [],
+      content: const [],
+      jobs: const [],
+      production: const [],
+      insights: InsightsSummary(
+        periodDays: periodDays,
+        publishedPosts: 0,
+        postsWithInsights: 0,
+        timeSeries: const [],
+        platformBreakdown: const [],
+        posts: const [],
+      ),
+      events: const [],
+      strategies: const [],
+      platformCapabilities: platformCapabilities,
+    );
   }
 
   /// Offline seeded Demo Mode mirroring the exact YUJ Studio domain model.

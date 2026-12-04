@@ -542,6 +542,8 @@ class StudioSnapshot {
 
   StudioSnapshot copyWith({
     StudioMode? mode,
+    String? userName,
+    String? workspaceName,
     List<AccountModel>? accounts,
     List<CampaignModel>? campaigns,
     List<PlanModel>? plans,
@@ -551,11 +553,12 @@ class StudioSnapshot {
     InsightsSummary? insights,
     List<ActivityEvent>? events,
     List<StrategyCardModel>? strategies,
+    Map<String, bool>? platformCapabilities,
   }) {
     return StudioSnapshot(
       mode: mode ?? this.mode,
-      userName: userName,
-      workspaceName: workspaceName,
+      userName: userName ?? this.userName,
+      workspaceName: workspaceName ?? this.workspaceName,
       accounts: accounts ?? this.accounts,
       campaigns: campaigns ?? this.campaigns,
       plans: plans ?? this.plans,
@@ -565,7 +568,7 @@ class StudioSnapshot {
       insights: insights ?? this.insights,
       events: events ?? this.events,
       strategies: strategies ?? this.strategies,
-      platformCapabilities: platformCapabilities,
+      platformCapabilities: platformCapabilities ?? this.platformCapabilities,
     );
   }
 }

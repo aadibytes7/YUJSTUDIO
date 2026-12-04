@@ -18,6 +18,31 @@ class StudioViewModel extends ChangeNotifier {
   bool _isLoading = false;
   bool get isLoading => _isLoading;
 
+  bool _loadingAccounts = false;
+  bool get loadingAccounts => _loadingAccounts;
+
+  bool _loadingCampaigns = false;
+  bool get loadingCampaigns => _loadingCampaigns;
+
+  bool _loadingContent = false;
+  bool _loadingJobs = false;
+  bool _loadingProduction = false;
+  bool get loadingPipeline => _loadingContent || _loadingJobs || _loadingProduction;
+
+  bool _loadingAnalytics = false;
+  bool get loadingAnalytics => _loadingAnalytics;
+
+  bool get loadingKpis =>
+      _loadingAccounts || _loadingCampaigns || loadingPipeline || _loadingAnalytics;
+
+  bool get loadingActivity => _loadingCampaigns || loadingPipeline;
+
+  int _loadGen = 0;
+
+  final Map<String, String> _sectionErrors = {};
+  Map<String, String> get sectionErrors => Map.unmodifiable(_sectionErrors);
+  bool get hasSectionErrors => _sectionErrors.isNotEmpty;
+
   bool _backendReachable = false;
   bool get backendReachable => _backendReachable;
 
@@ -44,31 +69,157 @@ class StudioViewModel extends ChangeNotifier {
   List<ToastMessage> get toasts => List.unmodifiable(_toasts);
 
   Future<void> initialize() async {
-    _isLoading = true;
-    notifyListeners();
-    try {
-      final res = await repository.loadWorkspace(periodDays: _pulsePeriodDays);
-      _snapshot = res.snapshot;
-      _backendReachable = res.backendReachable;
-      _needsLogin = res.needsLogin;
-    } finally {
-      _isLoading = false;
-      notifyListeners();
-    }
+    await _loadProgressive(showToastOnDone: false);
   }
 
   Future<void> refresh() async {
-    _isLoading = true;
+    await _loadProgressive(showToastOnDone: true);
+  }
+
+  void _setAllSectionLoading(bool value) {
+    _isLoading = value;
+    _loadingAccounts = value;
+    _loadingCampaigns = value;
+    _loadingContent = value;
+    _loadingJobs = value;
+    _loadingProduction = value;
+    _loadingAnalytics = value;
+  }
+
+  Future<void> _loadProgressive({required bool showToastOnDone}) async {
+    final gen = ++_loadGen;
+    _sectionErrors.clear();
+    _setAllSectionLoading(true);
     notifyListeners();
-    try {
-      final res = await repository.loadWorkspace(periodDays: _pulsePeriodDays);
-      _snapshot = res.snapshot;
-      _backendReachable = res.backendReachable;
-      _needsLogin = res.needsLogin;
-      pushToast('Telemetry refreshed', subtitle: '${_snapshot.insights.periodDays}-day window');
-    } finally {
-      _isLoading = false;
+
+    final session = await repository.fetchSessionState();
+    if (gen != _loadGen) return;
+
+    if (!session.backendReachable) {
+      _backendReachable = false;
+      _needsLogin = false;
+      _setAllSectionLoading(false);
       notifyListeners();
+      return;
+    }
+
+    if (!session.isLive) {
+      _backendReachable = true;
+      _needsLogin = false;
+      _snapshot = StudioRepository.buildDemoSnapshot(periodDays: _pulsePeriodDays).copyWith(
+        platformCapabilities: session.platformCapabilities,
+      );
+      _setAllSectionLoading(false);
+      notifyListeners();
+      if (showToastOnDone) {
+        pushToast('Telemetry refreshed', subtitle: '${_snapshot.insights.periodDays}-day window');
+      }
+      return;
+    }
+
+    if (session.needsLogin) {
+      _backendReachable = true;
+      _needsLogin = true;
+      _setAllSectionLoading(false);
+      notifyListeners();
+      return;
+    }
+
+    _backendReachable = true;
+    _needsLogin = false;
+    // Never show demo data as live data; start from an empty live snapshot on first live load.
+    if (_snapshot.mode != StudioMode.live) {
+      _snapshot = StudioRepository.buildEmptySnapshot(
+        mode: StudioMode.live,
+        periodDays: _pulsePeriodDays,
+        userName: session.userName,
+        workspaceName: session.workspaceName,
+        platformCapabilities: session.platformCapabilities,
+      );
+    } else {
+      _snapshot = _snapshot.copyWith(
+        mode: StudioMode.live,
+        userName: session.userName,
+        workspaceName: session.workspaceName,
+        platformCapabilities: session.platformCapabilities,
+      );
+    }
+    notifyListeners();
+
+    Future<void> runSection(
+      String key,
+      Future<void> Function() task,
+      void Function() onClearLoading,
+    ) async {
+      try {
+        await task();
+        if (gen == _loadGen) {
+          _sectionErrors.remove(key);
+        }
+      } catch (err) {
+        if (gen == _loadGen) {
+          _sectionErrors[key] = err.toString();
+        }
+      } finally {
+        if (gen == _loadGen) {
+          onClearLoading();
+          notifyListeners();
+        }
+      }
+    }
+
+    await Future.wait([
+      runSection('accounts', () async {
+        final accounts = await repository.fetchAccounts();
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(accounts: accounts);
+        }
+      }, () => _loadingAccounts = false),
+      runSection('campaigns', () async {
+        final campaigns = await repository.fetchCampaigns();
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(campaigns: campaigns);
+        }
+      }, () => _loadingCampaigns = false),
+      runSection('content', () async {
+        final content = await repository.fetchContent();
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(content: content);
+        }
+      }, () => _loadingContent = false),
+      runSection('jobs', () async {
+        final jobs = await repository.fetchJobs();
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(jobs: jobs);
+        }
+      }, () => _loadingJobs = false),
+      runSection('production', () async {
+        final production = await repository.fetchProductionJobs();
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(production: production);
+        }
+      }, () => _loadingProduction = false),
+      runSection('analytics', () async {
+        final insights = await repository.fetchInsights(periodDays: _pulsePeriodDays);
+        if (gen == _loadGen) {
+          _snapshot = _snapshot.copyWith(insights: insights);
+        }
+      }, () => _loadingAnalytics = false),
+    ]);
+
+    if (gen != _loadGen) return;
+    _isLoading = false;
+    notifyListeners();
+    if (showToastOnDone) {
+      if (_sectionErrors.isNotEmpty) {
+        pushToast(
+          'Partial refresh',
+          subtitle: '${_sectionErrors.length} section(s) failed — tap Retry',
+          isWarning: true,
+        );
+      } else {
+        pushToast('Telemetry refreshed', subtitle: '${_snapshot.insights.periodDays}-day window');
+      }
     }
   }
 
@@ -104,7 +255,25 @@ class StudioViewModel extends ChangeNotifier {
         posts: _snapshot.insights.posts,
       ),
     );
-    notifyListeners();
+    if (_snapshot.mode == StudioMode.live && !_needsLogin) {
+      _loadingAnalytics = true;
+      notifyListeners();
+      final gen = _loadGen;
+      repository.fetchInsights(periodDays: days).then((insights) {
+        if (gen == _loadGen && _pulsePeriodDays == days) {
+          _snapshot = _snapshot.copyWith(insights: insights);
+        }
+      }).catchError((_) {
+        // Keep existing chart data if period refresh fails.
+      }).whenComplete(() {
+        if (gen == _loadGen) {
+          _loadingAnalytics = false;
+          notifyListeners();
+        }
+      });
+    } else {
+      notifyListeners();
+    }
     pushToast('Pulse window updated', subtitle: 'Last $days days');
   }
 

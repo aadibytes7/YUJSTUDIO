@@ -31,10 +31,41 @@ class OverviewView extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (viewModel.hasSectionErrors)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 16),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          decoration: BoxDecoration(
+                            color: qt.accentAmber.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: qt.accentAmber.withValues(alpha: 0.45)),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.warning_amber_rounded, color: qt.accentAmber, size: 18),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Some live sections failed to load (${viewModel.sectionErrors.keys.join(", ")}).',
+                                  style: qt.bodyStyle.copyWith(fontSize: 13, color: qt.ink),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              TextButton.icon(
+                                onPressed: viewModel.isLoading ? null : viewModel.refresh,
+                                icon: const Icon(Icons.refresh_rounded, size: 16),
+                                label: const Text('Retry'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     // 01 — EDITORIAL HERO + ORBITAL RADAR
                     QuietScrollReveal(
                       child: _EditorialHeroSection(
                         snapshot: s,
+                        isLoading: viewModel.loadingAccounts || viewModel.loadingPipeline,
                         onPlan: () => context.go(AppDestination.planner.path),
                         onCreateCampaign: () => _showCreateCampaignDialog(context),
                         onConnections: () => context.go(AppDestination.settings.path),
@@ -47,6 +78,7 @@ class OverviewView extends StatelessWidget {
                       delay: const Duration(milliseconds: 60),
                       child: _SignalKpiBand(
                         snapshot: s,
+                        isLoading: viewModel.loadingKpis,
                         onNavigate: (d) => context.go(d.path),
                       ),
                     ),
@@ -64,6 +96,7 @@ class OverviewView extends StatelessWidget {
                           );
                           final sideStack = _SideIntelligenceStack(
                             snapshot: s,
+                            isLoading: viewModel.loadingActivity,
                             onNavigate: (d) => context.go(d.path),
                           );
                           if (wide) {
@@ -94,6 +127,7 @@ class OverviewView extends StatelessWidget {
                       delay: const Duration(milliseconds: 180),
                       child: _PaperWorkflowBand(
                         snapshot: s,
+                        isLoading: viewModel.loadingPipeline,
                         onApproveDraft: viewModel.approveContent,
                         onOpenReviews: () => context.go(AppDestination.reviews.path),
                       ),
@@ -204,15 +238,41 @@ class OverviewView extends StatelessWidget {
   }
 }
 
+class _SectionSyncBar extends StatelessWidget {
+  const _SectionSyncBar({required this.visible, this.color});
+
+  final bool visible;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!visible) return const SizedBox.shrink();
+    final qt = QuietTheme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(2),
+        child: LinearProgressIndicator(
+          minHeight: 2,
+          color: color ?? qt.accentCyan,
+          backgroundColor: (color ?? qt.accentCyan).withValues(alpha: 0.14),
+        ),
+      ),
+    );
+  }
+}
+
 class _EditorialHeroSection extends StatelessWidget {
   const _EditorialHeroSection({
     required this.snapshot,
+    this.isLoading = false,
     required this.onPlan,
     required this.onCreateCampaign,
     required this.onConnections,
   });
 
   final StudioSnapshot snapshot;
+  final bool isLoading;
   final VoidCallback onPlan;
   final VoidCallback onCreateCampaign;
   final VoidCallback onConnections;
@@ -246,6 +306,7 @@ class _EditorialHeroSection extends StatelessWidget {
           final copy = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              _SectionSyncBar(visible: isLoading, color: qt.accentOrange),
               // Editorial badge matching LearnLoop `[ 01 — LIVE WORKSPACE ]`
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -653,10 +714,12 @@ class _OrbitalRadarPainter extends CustomPainter {
 class _SignalKpiBand extends StatelessWidget {
   const _SignalKpiBand({
     required this.snapshot,
+    this.isLoading = false,
     required this.onNavigate,
   });
 
   final StudioSnapshot snapshot;
+  final bool isLoading;
   final ValueChanged<AppDestination> onNavigate;
 
   @override
@@ -729,6 +792,7 @@ class _SignalKpiBand extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _SectionSyncBar(visible: isLoading, color: qt.accentCyan),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1025,6 +1089,7 @@ class _PulseChartPanel extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _SectionSyncBar(visible: viewModel.loadingAnalytics, color: qt.accentOrange),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -1522,10 +1587,12 @@ class _PulseChartPainter extends CustomPainter {
 class _SideIntelligenceStack extends StatelessWidget {
   const _SideIntelligenceStack({
     required this.snapshot,
+    this.isLoading = false,
     required this.onNavigate,
   });
 
   final StudioSnapshot snapshot;
+  final bool isLoading;
   final ValueChanged<AppDestination> onNavigate;
 
   @override
@@ -1538,6 +1605,7 @@ class _SideIntelligenceStack extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        _SectionSyncBar(visible: isLoading, color: qt.accentCyan),
         // AI Copilot Panel
         Container(
           padding: const EdgeInsets.all(20),
@@ -1752,11 +1820,13 @@ class _SideIntelligenceStack extends StatelessWidget {
 class _PaperWorkflowBand extends StatelessWidget {
   const _PaperWorkflowBand({
     required this.snapshot,
+    this.isLoading = false,
     required this.onApproveDraft,
     required this.onOpenReviews,
   });
 
   final StudioSnapshot snapshot;
+  final bool isLoading;
   final ValueChanged<String> onApproveDraft;
   final VoidCallback onOpenReviews;
 
@@ -1782,6 +1852,7 @@ class _PaperWorkflowBand extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _SectionSyncBar(visible: isLoading, color: qt.accentCyan),
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
