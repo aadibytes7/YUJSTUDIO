@@ -1,7 +1,6 @@
 """Persistent scheduling, locking, idempotency, retries, and reconciliation service."""
 from __future__ import annotations
 
-import secrets
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -19,6 +18,7 @@ from app.models.entities import (
     PublishJob,
 )
 from app.repositories.base import get_owned
+from app.services.publish_safety import aggregate_status, brands_match, stable_key
 from app.services.approval_service import ApprovalService
 from app.services.instagram_oauth import InstagramOAuthService
 from app.services.instagram_publishing import InstagramPublishingService, PublishResult
@@ -95,6 +95,8 @@ class SchedulingService:
             if not item:
                 raise HTTPException(404, "Content not found")
 
+            # Serialize scheduling for this content before checking for duplicates.
+            item = db.query(ContentItem).filter(ContentItem.id == item.id).populate_existing().with_for_update().one()
             ApprovalService.assert_publish_allowed(db, item.user_id, item)
 
             if not account_ids:
@@ -121,7 +123,7 @@ class SchedulingService:
                         400,
                         f"Account @{account.username} is not eligible/connected for publishing (status: {account.status})",
                     )
-                if item.brand_id and account.brand_id and item.brand_id != account.brand_id:
+                if not brands_match(item.brand_id, account.brand_id):
                     raise HTTPException(
                         400,
                         f"Account @{account.username} belongs to a different brand than this content",
@@ -138,7 +140,7 @@ class SchedulingService:
                 idem = (
                     f"{idempotency_key}:{acc_id}"
                     if idempotency_key
-                    else f"pub_{content_id}_{item.current_version}_{acc_id}_{secrets.token_hex(6)}"
+                    else stable_key(content_id, item.current_version, acc_id)
                 )
                 existing = (
                     db.query(PublishJob)
@@ -146,6 +148,11 @@ class SchedulingService:
                     .first()
                 )
                 if existing:
+                    if (existing.content_id != item.id or existing.instagram_account_id != account.id
+                            or existing.approved_content_version != item.approved_version):
+                        raise HTTPException(409, "Idempotency key belongs to a different operation")
+                    if existing.status in ("FAILED", "DEAD_LETTER", "CANCELLED"):
+                        raise HTTPException(409, "Existing job is terminal; use the explicit retry action")
                     jobs.append(existing)
                     continue
 
@@ -243,9 +250,9 @@ class SchedulingService:
             job = get_owned(db, PublishJob, job_id, user_id, workspace_id=workspace_id)
             if not job:
                 raise HTTPException(404, "Publish job not found")
-            if job.status in ("PUBLISHED", "CANCELLED"):
+            if job.status in ("PUBLISHED", "CANCELLED", "UNCERTAIN"):
                 raise HTTPException(409, f"Job is already {job.status}")
-            if job.status == "PUBLISHING":
+            if job.status in ("PUBLISHING", "PROCESSING"):
                 raise HTTPException(409, "Cannot cancel an in-flight publishing job")
             job.status = "CANCELLED"
             job.locked_at = None
@@ -323,6 +330,16 @@ class SchedulingService:
                     job.published_at = job.published_at or now
                     stats["already_published"] += 1
                     continue
+                if (job.platform or "instagram").lower() != "instagram":
+                    # Other providers lack a durable container receipt in the current schema.
+                    # A crash could have occurred after the provider committed publication.
+                    job.status = "UNCERTAIN"
+                    job.last_error_code = "WORKER_INTERRUPTED_REMOTE_UNKNOWN"
+                    job.last_error_message = "Remote publication outcome unknown. Verify provider before retrying."
+                    item = db.query(ContentItem).filter(ContentItem.id == job.content_id).first()
+                    if item:
+                        self._refresh_content_status(db, item, job)
+                    continue
                 if job.ig_container_id:
                     job.status = "UNCERTAIN"
                     job.last_error_code = "WORKER_INTERRUPTED"
@@ -381,6 +398,17 @@ class SchedulingService:
                 continue
         return stats
 
+    @staticmethod
+    def _refresh_content_status(db, item, job):
+        db.flush()
+        item = db.query(ContentItem).filter(ContentItem.id == item.id).populate_existing().with_for_update().one()
+        statuses = [r[0] for r in db.query(PublishJob.status).filter(
+            PublishJob.content_id == item.id,
+            PublishJob.approved_content_version == job.approved_content_version,
+        ).all()]
+        if item.approved_version == job.approved_content_version:
+            item.status = aggregate_status(statuses)
+
     async def execute_publish_job(self, job_id: str, worker_id: str = "worker-1", base_url: str = "") -> PublishJob:
         now = datetime.now(timezone.utc)
         stale_cutoff = now - timedelta(minutes=self.config.stale_job_lock_minutes)
@@ -400,7 +428,7 @@ class SchedulingService:
             sched = job.scheduled_at
             if sched.tzinfo is None:
                 sched = sched.replace(tzinfo=timezone.utc)
-            if sched > now + timedelta(seconds=2):
+            if sched > now:
                 # Guard: never publish future-scheduled content early
                 return job
 
@@ -447,7 +475,9 @@ class SchedulingService:
                 job.last_error_message = str(exc.detail)
                 return job
 
-            if item.brand_id and account.brand_id and item.brand_id != account.brand_id:
+            if (not brands_match(item.brand_id, account.brand_id)
+                    or (job.platform or "instagram").lower() != (account.platform or "instagram").lower()
+                    or not account.eligible or account.status != "connected"):
                 job.status = "FAILED"
                 job.locked_at = None
                 job.locked_by = None
@@ -564,14 +594,17 @@ class SchedulingService:
                 error_message=str(exc.detail),
                 user_message=str(exc.detail),
             )
-        except Exception as exc:
+        except Exception:
+            # An exception after contacting the provider is not evidence that no post exists.
             result = PublishResult(
-                success=False,
-                status="FAILED",
-                error_code="UNEXPECTED_ERROR",
-                error_message=str(exc),
-                user_message=f"Unexpected error during {plat} publishing.",
+                success=False, status="UNCERTAIN", error_code="UNEXPECTED_REMOTE_OUTCOME",
+                user_message=f"Unknown {plat} publication outcome; verify before retrying.",
             )
+        if result.success and not result.remote_media_id:
+            result.success = False
+            result.status = "UNCERTAIN"
+            result.error_code = "MISSING_REMOTE_ID"
+            result.user_message = "Provider receipt missing; reconcile before retrying."
 
         finished_at = datetime.now(timezone.utc)
         with self.db.session(system_worker=True) as db:
@@ -599,8 +632,6 @@ class SchedulingService:
                 job.published_at = finished_at
                 job.last_error_code = None
                 job.last_error_message = None
-                if item:
-                    item.status = "PUBLISHED"
                 if attempt:
                     attempt.status = "succeeded"
             elif result.status == "UNCERTAIN":
@@ -608,8 +639,6 @@ class SchedulingService:
                 job.status = "UNCERTAIN"
                 job.last_error_code = result.error_code
                 job.last_error_message = result.user_message or result.error_message
-                if item:
-                    item.status = "UNCERTAIN"
                 if attempt:
                     attempt.status = "uncertain"
             else:
@@ -629,24 +658,8 @@ class SchedulingService:
                 else:
                     job.status = "FAILED"
 
-            db.flush()
             if item:
-                sibling_statuses = {
-                    s[0]
-                    for s in db.query(PublishJob.status)
-                    .filter(PublishJob.content_id == item.id)
-                    .all()
-                }
-                if "PUBLISHING" in sibling_statuses or "PROCESSING" in sibling_statuses:
-                    item.status = "PUBLISHING"
-                elif "PUBLISHED" in sibling_statuses:
-                    item.status = "PUBLISHED"
-                elif "UNCERTAIN" in sibling_statuses:
-                    item.status = "UNCERTAIN"
-                elif "SCHEDULED" in sibling_statuses:
-                    item.status = "SCHEDULED"
-                elif sibling_statuses <= {"FAILED", "DEAD_LETTER"}:
-                    item.status = "FAILED"
+                self._refresh_content_status(db, item, job)
 
             db.flush()
             wks_id = job.workspace_id
@@ -782,10 +795,10 @@ class SchedulingService:
                 else self.social_oauth.get_decrypted_token(account)
             )
 
-        if container_id:
+        if plat == "instagram" and container_id:
             rec = await self.publisher.reconcile_container_and_media(account.ig_user_id, access_token, container_id)
             status_code = rec["status_code"] or "UNKNOWN"
-            if status_code == "PUBLISHED":
+            if status_code == "PUBLISHED" and rec.get("remote_media_id"):
                 with self.db.session(user_id, workspace_id=workspace_id, system_worker=system_worker) as db:
                     job = get_owned(db, PublishJob, job_id, user_id, workspace_id=workspace_id)
                     item = get_owned(db, ContentItem, job.content_id, user_id, workspace_id=workspace_id)
@@ -796,7 +809,7 @@ class SchedulingService:
                     job.last_error_code = None
                     job.last_error_message = "Reconciled: container confirmed PUBLISHED on Instagram."
                     if item:
-                        item.status = "PUBLISHED"
+                        self._refresh_content_status(db, item, job)
                     db.add(
                         PublishAttempt(
                             user_id=job.user_id,
@@ -812,7 +825,7 @@ class SchedulingService:
                     )
                     db.flush()
                     return job
-            if status_code in ("ERROR", "EXPIRED", "FINISHED"):
+            if status_code in ("ERROR", "EXPIRED"):
                 with self.db.session(user_id, workspace_id=workspace_id, system_worker=system_worker) as db:
                     job = get_owned(db, PublishJob, job_id, user_id, workspace_id=workspace_id)
                     item = get_owned(db, ContentItem, job.content_id, user_id, workspace_id=workspace_id)
@@ -824,7 +837,7 @@ class SchedulingService:
                         job.last_error_code = f"CONTAINER_{status_code}"
                         job.last_error_message = f"Reconciled: container in state {status_code}; safe to reschedule."
                     if item:
-                        item.status = "FAILED"
+                        self._refresh_content_status(db, item, job)
                     db.add(
                         PublishAttempt(
                             user_id=job.user_id,

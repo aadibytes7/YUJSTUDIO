@@ -10,7 +10,7 @@ from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from app.config.settings import valid_upstream
+from app.config.settings import EnvMode, valid_upstream
 from app.models.entities import Campaign, ContentItem, EditorialPlan, InstagramAccount, MediaAsset, PublishJob
 from app.repositories.base import get_owned, list_owned, resolve_owned_brand_id
 from app.routers.accounts import _serialize_account
@@ -186,6 +186,10 @@ async def social_proxy(path: str, request: Request):
     route = "/" + path.lstrip("/")
 
     if cfg.social_base_url:
+        # Legacy upstream receives a shared service key and has no verified tenant context.
+        # Keep it development-only and owner/admin-only until scoped upstream auth exists.
+        if cfg.resolved_mode == EnvMode.PRODUCTION or ctx.brand_access_mode == "restricted" or ctx.workspace_role.upper() not in ("OWNER", "ADMIN"):
+            raise HTTPException(403, "Unscoped legacy social gateway is disabled for this session")
         return await forward(
             request,
             valid_upstream(cfg.social_base_url, cfg.allow_http_upstream),

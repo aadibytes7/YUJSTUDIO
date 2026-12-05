@@ -259,22 +259,9 @@ class InstagramPublishingService:
     ) -> dict[str, str | None]:
         """Checks container status and recent published media to verify external post ID & permalink."""
         status_code, payload = await self.get_container_status(container_id, access_token)
-        remote_media_id = payload.get("id") if status_code == "PUBLISHED" and payload.get("id") != container_id else None
+        # A container identifier or newest feed item is not a correlated media receipt.
+        remote_media_id = payload.get("media_id") if status_code == "PUBLISHED" else None
         permalink = None
-        if status_code == "PUBLISHED":
-            try:
-                async with self._client() as client:
-                    media_resp = await client.get(
-                        f"{self._base()}/{ig_user_id}/media",
-                        params={"fields": "id,permalink,timestamp", "limit": 10, "access_token": access_token},
-                    )
-                    if media_resp.status_code == 200:
-                        items = media_resp.json().get("data") or []
-                        if items:
-                            remote_media_id = str(items[0].get("id") or "") or remote_media_id
-                            permalink = items[0].get("permalink")
-            except Exception:
-                pass
         return {
             "status_code": status_code,
             "remote_media_id": remote_media_id,

@@ -1,7 +1,6 @@
 """Tests for FastAPI Flutter Web production serving and SPA fallback routing."""
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient

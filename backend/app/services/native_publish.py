@@ -1,0 +1,233 @@
+"""Native media uploads. Never downgrade an approved creative to a different format.
+
+Only URLs created by the server's media storage service may be passed here.
+Unknown outcomes after a publication request must be reconciled, not retried.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import tempfile
+from contextlib import asynccontextmanager
+from urllib.parse import quote, urlsplit
+
+import httpx
+
+
+class NativePublishError(Exception):
+    def __init__(self, code: str, message: str, uncertain: bool = False):
+        super().__init__(message)
+        self.code, self.message, self.uncertain = code, message, uncertain
+
+
+def _https(url: str, suffixes: tuple[str, ...] = ()) -> str:
+    p = urlsplit(url)
+    host = p.hostname or ""
+    if p.scheme != "https" or not host or p.username or p.password:
+        raise NativePublishError("INVALID_URL", "A valid HTTPS media or upload URL is required")
+    if suffixes and not any(host == s or host.endswith("." + s) for s in suffixes):
+        raise NativePublishError("INVALID_UPLOAD_HOST", "Unexpected provider upload host")
+    return url
+
+
+def _check(response, stage: str, *, final: bool = False) -> None:
+    if not 200 <= response.status_code < 300:
+        ambiguous = final and (response.status_code >= 500 or response.status_code in (408, 409))
+        raise NativePublishError("REMOTE_HTTP_" + str(response.status_code), f"{stage}: HTTP {response.status_code}", ambiguous)
+
+
+def _json(response, stage: str, *, final: bool = False) -> dict:
+    _check(response, stage, final=final)
+    try:
+        obj = response.json()
+        if not isinstance(obj, dict):
+            raise ValueError()
+        return obj
+    except (ValueError, TypeError) as exc:
+        raise NativePublishError("INVALID_PROVIDER_RESPONSE", f"{stage}: missing valid provider response", final) from exc
+
+
+async def _final(client, method: str, url: str, **kwargs):
+    try:
+        response = await client.request(method, url, **kwargs)
+    except httpx.RequestError as exc:
+        raise NativePublishError("NETWORK_UNCERTAIN", "Publication request outcome unknown; reconcile before retrying", True) from exc
+    _check(response, "publication", final=True)
+    return response
+
+
+def _receipt(platform: str, ident: str, permalink: str, **extra) -> dict:
+    if not ident:
+        raise NativePublishError("MISSING_REMOTE_ID", "Provider did not return a publication identifier", True)
+    return {"remote_media_id": ident, "permalink": permalink,
+            "receipt": {"platform": platform, "remote_id": ident, **extra}}
+
+
+@asynccontextmanager
+async def _media_file(client, url: str, limit: int):
+    # Bounded spool; no unbounded memory allocation or automatic redirects.
+    _https(url)
+    with tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b") as file:
+        total = 0
+        async with client.stream("GET", url) as response:
+            _check(response, "media download")
+            mime = response.headers.get("content-type", "application/octet-stream").split(";")[0]
+            async for chunk in response.aiter_bytes(1024 * 1024):
+                total += len(chunk)
+                if total > limit:
+                    raise NativePublishError("MEDIA_TOO_LARGE", f"Media exceeds {limit // (1024 * 1024)} MiB hotfix limit")
+                file.write(chunk)
+        if not total:
+            raise NativePublishError("EMPTY_MEDIA", "Media file is empty")
+        file.seek(0)
+        yield file, total, mime
+
+
+async def publish_facebook(client, version, page_id, token, kind, urls, caption):
+    root = f"https://graph.facebook.com/{version}/{page_id}"
+    headers = {"Authorization": f"Bearer {token}"}
+    if kind == "text":
+        res = await _final(client, "POST", root + "/feed", data={"message": caption}, headers=headers)
+    elif kind == "carousel":
+        if not 2 <= len(urls) <= 10:
+            raise NativePublishError("INVALID_CAROUSEL", "Facebook multi-photo posts require 2–10 photos in this integration")
+        ids = []
+        for url in urls:
+            _https(url)
+            data = _json(await client.post(root + "/photos", data={"url": url, "published": "false"}, headers=headers), "photo staging")
+            if not data.get("id"):
+                raise NativePublishError("PHOTO_STAGE_FAILED", "Unpublished photo identifier missing")
+            ids.append(str(data["id"]))
+        body = {"message": caption, **{f"attached_media[{i}]": json.dumps({"media_fbid": ident}) for i, ident in enumerate(ids)}}
+        res = await _final(client, "POST", root + "/feed", data=body, headers=headers)
+    elif kind == "image" and len(urls) == 1:
+        res = await _final(client, "POST", root + "/photos", data={"url": _https(urls[0]), "caption": caption}, headers=headers)
+    elif kind in {"reel", "short_form_video"} and len(urls) == 1:
+        # Explicit native reel workflow, not a generic video post.
+        init = _json(await client.post(root + "/video_reels", data={"upload_phase": "start"}, headers=headers), "reel initialize")
+        video_id = str(init.get("video_id") or "")
+        if not video_id or not init.get("upload_url"):
+            raise NativePublishError("REEL_INIT_FAILED", "Missing Facebook reel upload session")
+        upload = _https(init["upload_url"], ("facebook.com", "fbcdn.net"))
+        _check(await client.post(upload, headers={"Authorization": f"OAuth {token}", "file_url": _https(urls[0])}), "reel upload")
+        res = await _final(client, "POST", root + "/video_reels", data={"upload_phase": "finish", "video_id": video_id, "video_state": "PUBLISHED", "description": caption}, headers=headers)
+        finish = _json(res, "reel finalize", final=True)
+        if not finish.get("success"):
+            raise NativePublishError("REEL_UNCONFIRMED", "Facebook reel finalize not confirmed", True)
+        # A successful finish can mean processing has started, not public publication.
+        check = await client.get(f"https://graph.facebook.com/{version}/{video_id}", params={"fields": "status,permalink_url"}, headers=headers)
+        status = _json(check, "reel status", final=True)
+        state = status.get("status") or {}
+        phase = state.get("publishing_phase") or {}
+        if not status.get("permalink_url") or phase.get("status") not in {"complete", "completed"}:
+            raise NativePublishError("REEL_PROCESSING", "Reel accepted but public publication is unconfirmed; reconcile manually", True)
+        return _receipt("facebook", video_id, status["permalink_url"], page_id=page_id)
+    else:
+        raise NativePublishError("INVALID_MEDIA", "Unsupported or missing Facebook media")
+    data = _json(res, "Facebook publication", final=True)
+    ident = str(data.get("post_id") or data.get("id") or "")
+    return _receipt("facebook", ident, f"https://www.facebook.com/{ident}", page_id=page_id)
+
+
+async def _linkedin_wait(client, path, ident, headers):
+    for _ in range(8):
+        data = _json(await client.get(f"https://api.linkedin.com/rest/{path}/{quote(ident, safe='')}", headers=headers), "LinkedIn media status")
+        if data.get("status") == "AVAILABLE":
+            return
+        if data.get("status") in {"PROCESSING_FAILED", "ERROR"}:
+            raise NativePublishError("MEDIA_PROCESSING_FAILED", "LinkedIn media processing failed")
+        await asyncio.sleep(2)
+    raise NativePublishError("MEDIA_PROCESSING_PENDING", "LinkedIn media is not ready; no post was dispatched")
+
+
+async def publish_linkedin(client, author, token, kind, urls, caption, alt_text=None):
+    if not author.startswith(("urn:li:person:", "urn:li:organization:")):
+        raise NativePublishError("INVALID_AUTHOR", "Select a verified LinkedIn person or organization")
+    version = os.getenv("LINKEDIN_API_VERSION", "202609")
+    headers = {"Authorization": f"Bearer {token}", "Linkedin-Version": version, "X-Restli-Protocol-Version": "2.0.0"}
+    payload = {"author": author, "commentary": caption, "visibility": "PUBLIC", "distribution": {"feedDistribution": "MAIN_FEED", "targetEntities": [], "thirdPartyDistributionChannels": []}, "lifecycleState": "PUBLISHED", "isReshareDisabledByAuthor": False}
+    if kind in {"image", "carousel"}:
+        if (kind == "image" and len(urls) != 1) or (kind == "carousel" and not 2 <= len(urls) <= 20):
+            raise NativePublishError("INVALID_MEDIA", "LinkedIn image count does not match the chosen format")
+        images = []
+        for url in urls:
+            init = _json(await client.post("https://api.linkedin.com/rest/images?action=initializeUpload", json={"initializeUploadRequest": {"owner": author}}, headers=headers), "image initialize")["value"]
+            upload = _https(init["uploadUrl"], ("linkedin.com", "licdn.com"))
+            async with _media_file(client, url, 20 * 1024**2) as (file, size, mime):
+                _check(await client.put(upload, content=file.read(), headers={"Authorization": f"Bearer {token}", "Content-Type": mime, "Content-Length": str(size)}), "image upload")
+            await _linkedin_wait(client, "images", init["image"], headers)
+            images.append({"id": init["image"], **({"altText": alt_text[:120]} if alt_text else {})})
+        payload["content"] = {"media": images[0]} if kind == "image" else {"multiImage": {"images": images}}
+    elif kind == "short_form_video" and len(urls) == 1:
+        async with _media_file(client, urls[0], 200 * 1024**2) as (file, size, _):
+            init = _json(await client.post("https://api.linkedin.com/rest/videos?action=initializeUpload", headers=headers, json={"initializeUploadRequest": {"owner": author, "fileSizeBytes": size, "uploadCaptions": False, "uploadThumbnail": False}}), "video initialize")["value"]
+            etags = []
+            offset = 0
+            for part in init["uploadInstructions"]:
+                first, last = int(part["firstByte"]), min(int(part["lastByte"]), size - 1)
+                if first != offset or last < first or last-first+1 > 16*1024**2:
+                    raise NativePublishError("INVALID_UPLOAD_RANGE", "Unexpected LinkedIn upload range")
+                file.seek(first)
+                upload = _https(part["uploadUrl"], ("linkedin.com", "licdn.com"))
+                r = await client.put(upload, content=file.read(last-first+1), headers={"Content-Type": "application/octet-stream"})
+                _check(r, "video part upload")
+                etag = r.headers.get("etag")
+                if not etag:
+                    raise NativePublishError("MISSING_ETAG", "LinkedIn upload part receipt missing")
+                etags.append(etag.strip('"'))
+                offset = last + 1
+            if offset != size:
+                raise NativePublishError("INCOMPLETE_UPLOAD", "LinkedIn video was not fully uploaded")
+            _check(await client.post("https://api.linkedin.com/rest/videos?action=finalizeUpload", headers=headers, json={"finalizeUploadRequest": {"video": init["video"], "uploadToken": init.get("uploadToken", ""), "uploadedPartIds": etags}}), "video finalize")
+        await _linkedin_wait(client, "videos", init["video"], headers)
+        payload["content"] = {"media": {"id": init["video"], "title": (caption.splitlines() or ["Video"])[0][:100]}}
+    elif kind != "text":
+        raise NativePublishError("INVALID_MEDIA", "Unsupported or missing LinkedIn media")
+    res = await _final(client, "POST", "https://api.linkedin.com/rest/posts", headers=headers, json=payload)
+    ident = res.headers.get("x-restli-id", "")
+    if not ident and res.content:
+        ident = str(_json(res, "LinkedIn post receipt", final=True).get("id") or "")
+    return _receipt("linkedin", ident, f"https://www.linkedin.com/feed/update/{ident}/", author_urn=author)
+
+
+async def publish_youtube(client, token, urls, caption):
+    if len(urls) != 1:
+        raise NativePublishError("INVALID_VIDEO", "YouTube requires exactly one approved video")
+    headers = {"Authorization": f"Bearer {token}"}
+    title = (caption.splitlines() or ["YUJ Studio Video"])[0][:95]
+    async with _media_file(client, urls[0], 200 * 1024**2) as (file, size, mime):
+        if mime not in {"video/mp4", "video/quicktime", "application/octet-stream"}:
+            raise NativePublishError("INVALID_VIDEO", "Unsupported video MIME type")
+        mime = "video/mp4" if mime == "application/octet-stream" else mime
+        init = await client.post("https://www.googleapis.com/upload/youtube/v3/videos", params={"part": "snippet,status", "uploadType": "resumable"}, headers={**headers, "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": mime}, json={"snippet": {"title": title, "description": caption[:4900], "categoryId": "22"}, "status": {"privacyStatus": "public"}})
+        _check(init, "YouTube upload initialization")
+        upload = _https(init.headers.get("location", ""), ("googleapis.com", "youtube.com"))
+        offset = 0
+        data = None
+        while offset < size:
+            chunk = file.read(min(8 * 1024**2, size-offset))
+            end = offset + len(chunk) - 1
+            try:
+                r = await client.put(upload, content=chunk, headers={**headers, "Content-Type": mime, "Content-Length": str(len(chunk)), "Content-Range": f"bytes {offset}-{end}/{size}"})
+            except httpx.RequestError as exc:
+                raise NativePublishError("YOUTUBE_UPLOAD_UNCERTAIN", "Video upload outcome unknown; reconcile session before retrying", True) from exc
+            if r.status_code == 308:
+                expected = f"bytes=0-{end}"
+                if r.headers.get("range", "") != expected or end == size-1:
+                    raise NativePublishError("YOUTUBE_RESUME_REQUIRED", "Provider has a partial upload; reconcile before retrying", True)
+                offset = end+1
+                continue
+            data = _json(r, "YouTube media upload", final=True)
+            if end != size-1:
+                raise NativePublishError("YOUTUBE_UPLOAD_UNCERTAIN", "Unexpected early final response", True)
+            break
+    ident = str((data or {}).get("id") or "")
+    if not ident:
+        raise NativePublishError("MISSING_REMOTE_ID", "YouTube upload not confirmed", True)
+    # The server may make new uploads private or require processing. Never call these published.
+    status = _json(await client.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "status,processingDetails", "id": ident}, headers=headers), "YouTube verification", final=True)
+    item = (status.get("items") or [{}])[0]
+    if (item.get("status") or {}).get("privacyStatus") != "public" or (item.get("processingDetails") or {}).get("processingStatus") != "succeeded":
+        raise NativePublishError("YOUTUBE_PROCESSING", f"Video {ident} uploaded; public publication not yet verified. Do not re-upload.", True)
+    return _receipt("youtube", ident, f"https://www.youtube.com/watch?v={ident}", title=title)

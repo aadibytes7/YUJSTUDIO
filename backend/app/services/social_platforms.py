@@ -22,6 +22,7 @@ from app.models.entities import AuditLog, InstagramAccount, OAuthState
 from app.repositories.base import get_owned, resolve_owned_brand_id
 from app.security.crypto import TokenCipher
 from app.services.notification_service import NotificationService
+from app.services.native_publish import NativePublishError, publish_facebook, publish_linkedin, publish_youtube
 
 SUPPORTED_PLATFORMS = ("instagram", "facebook", "linkedin", "youtube")
 
@@ -256,12 +257,16 @@ class MultiPlatformOAuthService:
                 pages = p_resp.json().get("data") or []
                 if not pages:
                     raise HTTPException(400, "No managed Facebook Page found on this account")
+                if len(pages) != 1 or p_resp.json().get("paging", {}).get("next"):
+                    raise HTTPException(409, "Authorize exactly one Facebook Page or implement an explicit Page selection flow; automatic selection is unsafe")
                 page = pages[0]
                 ext_id = f"fb_{page['id']}"
                 username = page.get("name") or page["id"]
                 display_name = page.get("name") or username
                 account_type = "Page"
-                access_tok = page.get("access_token") or user_token
+                access_tok = page.get("access_token") or ""
+                if not access_tok:
+                    raise HTTPException(400, "Facebook Page access token missing")
                 refresh_tok = user_token
                 pic = (page.get("picture") or {}).get("data", {}).get("url")
                 granted_scopes = list(t_data.get("scope", "").split(",")) if t_data.get("scope") else ["pages_manage_posts", "pages_read_engagement"]
@@ -304,7 +309,7 @@ class MultiPlatformOAuthService:
                 account_type = "Member"
                 pic = me.get("picture")
                 meta = {"author_urn": f"urn:li:person:{sub}", "sub": sub}
-                eligible = "w_member_social" in granted_scopes or "w_organization_social" in granted_scopes
+                eligible = "w_member_social" in granted_scopes
 
             else:  # youtube
                 t_resp = await client.post(
@@ -589,7 +594,7 @@ class MultiPlatformPublishingService:
                 "UNSUPPORTED_MEDIA_TYPE",
                 f"{spec['label']} API does not support content type '{ct}'. Allowed: {', '.join(spec['supported_content_types'])}",
             )
-        if not spec["text_only_allowed"] and not media_urls:
+        if ct != "text" and not media_urls:
             raise MultiPlatformError("MISSING_MEDIA", f"{spec['label']} requires verified media URLs for '{ct}' posts")
         if p == "youtube" and not any(u for u in media_urls):
             raise MultiPlatformError("MISSING_VIDEO", "YouTube requires a video asset")
@@ -612,109 +617,23 @@ class MultiPlatformPublishingService:
         self.validate_for_platform(p, ct, media_urls, caption)
         meta = account.platform_metadata_json or {}
 
-        async with self._client() as client:
-            if p == "facebook":
-                page_id = meta.get("page_id") or account.ig_user_id.removeprefix("fb_")
-                ver = self.config.meta_graph_api_version
-                if ct == "text" or not media_urls:
-                    resp = await client.post(
-                        f"https://graph.facebook.com/{ver}/{page_id}/feed",
-                        data={"message": caption, "access_token": access_token},
-                    )
-                elif ct in ("reel", "short_form_video"):
-                    resp = await client.post(
-                        f"https://graph.facebook.com/{ver}/{page_id}/videos",
-                        data={"file_url": media_urls[0], "description": caption, "access_token": access_token},
-                    )
-                else:
-                    resp = await client.post(
-                        f"https://graph.facebook.com/{ver}/{page_id}/photos",
-                        data={"url": media_urls[0], "caption": caption, "access_token": access_token},
-                    )
-                if resp.status_code not in (200, 201):
-                    raise MultiPlatformError("FB_PUBLISH_ERROR", f"Facebook API error ({resp.status_code}): {resp.text}", http_status=resp.status_code)
-                body = resp.json()
-                remote_id = str(body.get("post_id") or body.get("id") or "")
-                if not remote_id:
-                    raise MultiPlatformError("FB_UNCONFIRMED", "Facebook Graph API did not return a confirmed post ID", uncertain=True)
-                return {
-                    "remote_media_id": remote_id,
-                    "permalink": f"https://www.facebook.com/{remote_id}",
-                    "receipt": {"platform": "facebook", "page_id": page_id, "remote_id": remote_id, "raw": body},
-                }
-
-            if p == "linkedin":
-                author = meta.get("author_urn") or f"urn:li:person:{account.ig_user_id.removeprefix('li_')}"
-                payload: dict[str, Any] = {
-                    "author": author,
-                    "lifecycleState": "PUBLISHED",
-                    "specificContent": {
-                        "com.linkedin.ugc.ShareContent": {
-                            "shareCommentary": {"text": caption},
-                            "shareMediaCategory": "NONE" if (ct == "text" or not media_urls) else "ARTICLE",
-                            **(
-                                {
-                                    "media": [
-                                        {
-                                            "status": "READY",
-                                            "originalUrl": u,
-                                            "description": {"text": (alt_text or caption)[:200]},
-                                        }
-                                        for u in media_urls[:9]
-                                    ]
-                                }
-                                if (ct != "text" and media_urls)
-                                else {}
-                            ),
-                        }
-                    },
-                    "visibility": {"com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"},
-                }
-                resp = await client.post(
-                    "https://api.linkedin.com/v2/ugcPosts",
-                    json=payload,
-                    headers={"Authorization": f"Bearer {access_token}", "X-Restli-Protocol-Version": "2.0.0"},
-                )
-                if resp.status_code not in (200, 201):
-                    raise MultiPlatformError("LINKEDIN_PUBLISH_ERROR", f"LinkedIn API error ({resp.status_code}): {resp.text}", http_status=resp.status_code)
-                body = resp.json() if resp.content else {}
-                post_urn = str(resp.headers.get("x-restli-id") or body.get("id") or "")
-                if not post_urn:
-                    raise MultiPlatformError("LINKEDIN_UNCONFIRMED", "LinkedIn API did not return post URN", uncertain=True)
-                return {
-                    "remote_media_id": post_urn,
-                    "permalink": f"https://www.linkedin.com/feed/update/{post_urn}/",
-                    "receipt": {"platform": "linkedin", "author_urn": author, "remote_id": post_urn, "raw": body},
-                }
-
-            if p == "youtube":
-                # YouTube official resumable/snippet creation metadata endpoint
-                title = (caption.splitlines()[0] if caption else "Yuj Studio Video")[:95]
-                snippet_body = {
-                    "snippet": {
-                        "title": title or "Yuj Studio Upload",
-                        "description": caption[:4900],
-                        "categoryId": "22",
-                    },
-                    "status": {"privacyStatus": "public"},
-                    "source_media_url": media_urls[0],
-                }
-                resp = await client.post(
-                    "https://www.googleapis.com/upload/youtube/v3/videos?part=snippet,status",
-                    json=snippet_body,
-                    headers={"Authorization": f"Bearer {access_token}"},
-                )
-                if resp.status_code not in (200, 201):
-                    raise MultiPlatformError("YOUTUBE_PUBLISH_ERROR", f"YouTube Data API error ({resp.status_code}): {resp.text}", http_status=resp.status_code)
-                body = resp.json()
-                vid_id = str(body.get("id") or "")
-                if not vid_id:
-                    raise MultiPlatformError("YOUTUBE_UNCONFIRMED", "YouTube API did not return a confirmed video ID", uncertain=True)
-                return {
-                    "remote_media_id": vid_id,
-                    "permalink": f"https://www.youtube.com/watch?v={vid_id}",
-                    "receipt": {"platform": "youtube", "video_id": vid_id, "title": title, "raw": body},
-                }
+        try:
+            async with self._client() as client:
+                if p == "facebook":
+                    page_id = meta.get("page_id") or account.ig_user_id.removeprefix("fb_")
+                    return await publish_facebook(client, self.config.meta_graph_api_version, page_id, access_token, ct, media_urls, caption)
+                if p == "linkedin":
+                    author = meta.get("author_urn") or f"urn:li:person:{account.ig_user_id.removeprefix('li_')}"
+                    required = "w_organization_social" if author.startswith("urn:li:organization:") else "w_member_social"
+                    if required not in (account.scopes or []):
+                        raise MultiPlatformError("MISSING_SCOPE", "LinkedIn author publishing permission is missing")
+                    return await publish_linkedin(client, author, access_token, ct, media_urls, caption, alt_text)
+                if p == "youtube":
+                    return await publish_youtube(client, access_token, media_urls, caption)
+        except NativePublishError as exc:
+            raise MultiPlatformError(exc.code, exc.message, uncertain=exc.uncertain) from exc
+        except httpx.RequestError as exc:
+            raise MultiPlatformError("NETWORK_UNCERTAIN", "Provider outcome unknown; reconcile before retrying", uncertain=True) from exc
 
         raise MultiPlatformError("UNSUPPORTED_PLATFORM", f"Unhandled platform '{p}'")
 

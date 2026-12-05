@@ -34,8 +34,6 @@ async def health_ready(request: Request):
             client = redis.Redis.from_url(cfg.redis_url, socket_connect_timeout=2, socket_timeout=2)
             redis_ok = bool(client.ping())
             redis_status = "ok" if redis_ok else "error"
-            if redis_ok and client.get("yuj:worker:heartbeat:latest"):
-                worker_status = "ok"
         except Exception:
             redis_ok = False
             redis_status = "error"
@@ -58,7 +56,7 @@ async def health_ready(request: Request):
         except Exception:
             pass
 
-    ready = db_ok and redis_ok
+    ready = db_ok and redis_ok and (cfg.resolved_mode != EnvMode.PRODUCTION or worker_status == "ok")
     return JSONResponse(
         {
             "status": "ready" if ready else "degraded",

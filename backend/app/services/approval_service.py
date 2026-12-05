@@ -17,6 +17,7 @@ VALID_CONTENT_STATES = {
     "SCHEDULED",
     "PUBLISHING",
     "PUBLISHED",
+    "PARTIALLY_PUBLISHED",
     "REJECTED",
     "FAILED",
     "UNCERTAIN",
@@ -146,7 +147,7 @@ class ApprovalService:
             item = get_owned(db, ContentItem, content_id, user_id, workspace_id=workspace_id)
             if not item:
                 raise HTTPException(404, "Content not found")
-            if item.status in ("PUBLISHING", "PUBLISHED"):
+            if item.status in ("PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "UNCERTAIN"):
                 raise HTTPException(409, f"Cannot edit content in {item.status} state")
 
             was_approved = item.status in ("APPROVED", "SCHEDULED") and item.approved_version is not None
@@ -599,7 +600,7 @@ class ApprovalService:
             return
 
         allowed_statuses = (
-            ("APPROVED", "SCHEDULED", "PUBLISHING", "PUBLISHED")
+            ("APPROVED", "SCHEDULED", "PUBLISHING", "PUBLISHED", "PARTIALLY_PUBLISHED", "UNCERTAIN", "FAILED")
             if expected_version is not None
             else ("APPROVED", "SCHEDULED", "PUBLISHING")
         )

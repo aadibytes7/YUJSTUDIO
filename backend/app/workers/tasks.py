@@ -326,7 +326,5 @@ class WorkerSettings:
     job_timeout = 300
     keep_result = 300
 
-    @staticmethod
-    def redis_settings() -> RedisSettings:
-        url = Config.from_env().redis_url or "redis://127.0.0.1:6379/0"
-        return RedisSettings.from_dsn(url)
+    # ARQ passes the class attribute directly to Worker; it does not invoke a method.
+    redis_settings = RedisSettings.from_dsn(Config.from_env().redis_url or "redis://127.0.0.1:6379/0")
