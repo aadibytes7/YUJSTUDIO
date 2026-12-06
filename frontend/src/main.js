@@ -4,6 +4,7 @@ import { getPublicReviewPortal, submitPublicReviewDecision } from './api/saas.js
 import { mountInstagramOnboarding } from './components/InstagramConnectButton.js';
 import { openQuickPublishDrawer } from './components/QuickPublishDrawer.js';
 import { syncWorkspaceInsights } from './components/AnalyticsDashboard.js';
+import { mountBackgroundDotGrid } from './components/dotGrid.js';
 import { mountOpeningWebThreadsIntro } from './components/webThreads.js';
 import { formatMetaError } from './utils/errors.js';
 
@@ -262,6 +263,7 @@ function observeAppView() {
 }
 
 document.addEventListener('DOMContentLoaded', async () => {
+  mountBackgroundDotGrid();
   if (await maybeRenderPublicReviewPortal()) return;
   mountOpeningWebThreadsIntro();
   injectTopbarQuickPublish();
