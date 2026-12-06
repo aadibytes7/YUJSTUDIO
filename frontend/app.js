@@ -970,7 +970,6 @@ async function gatewayFetch(path, options = {}) {
 
   // Handle 401 Unauthorized without crashing the script
   if (res.status === 401) {
-    $('loginOverlay')?.classList.remove('hidden');
     return null;
   }
 
@@ -1051,12 +1050,12 @@ async function boot() {
         window.__yujSyncAuth(state.csrf, env.mode, !!ses?.authenticated, state.workspaceId);
       }
       if (!ses?.authenticated) {
-        $('loginOverlay')?.classList.remove('hidden');
+        await refreshAll();
         return;
       }
       state.user = ses.user || state.user;
     } catch {
-      $('loginOverlay')?.classList.remove('hidden');
+      await refreshAll();
       return;
     }
   } else if (typeof window !== 'undefined' && window.__yujSyncAuth) {
@@ -7853,7 +7852,7 @@ async function logout() {
   if (typeof window !== 'undefined' && window.__yujSyncAuth) {
     window.__yujSyncAuth('', env.mode, false, '');
   }
-  $('loginOverlay')?.classList.remove('hidden');
+  await refreshAll();
 }
 
 // --------------------------------------------------------------------------
@@ -8129,37 +8128,6 @@ if (typeof document !== 'undefined') {
     const card = ev.target.closest?.('.kpi-3d-card');
     if (card && card.style) card.style.transform = '';
   }, true);
-
-  $('loginForm')?.addEventListener('submit', async ev => {
-    ev.preventDefault();
-    const button = ev.target.querySelector('button');
-    if (button) button.disabled = true;
-    try {
-      const password = new FormData(ev.target).get('password');
-      const reply = await gatewayFetch('/api/login', {
-        method: 'POST',
-        body: JSON.stringify({ password })
-      });
-      state.csrf = reply.csrf || '';
-      state.workspaceId = reply.workspace_id || '';
-      state.role = reply.role || state.role;
-      if (typeof window !== 'undefined' && window.__yujSyncAuth) {
-        window.__yujSyncAuth(state.csrf, env.mode, true, state.workspaceId);
-      }
-      $('loginOverlay')?.classList.add('hidden');
-      ev.target.reset();
-      await refreshAll();
-      toast('Signed into YUJ Studio successfully.');
-    } catch (err) {
-      const hint = $('loginHint');
-      if (hint) {
-        hint.textContent = err.message;
-        hint.style.color = 'var(--status-danger)';
-      }
-    } finally {
-      if (button) button.disabled = false;
-    }
-  });
 
   $('logoutBtn')?.addEventListener('click', logout);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {

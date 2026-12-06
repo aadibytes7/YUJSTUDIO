@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap" />
   <link rel="stylesheet" href="styles.css" />
   <link rel="stylesheet" href="redesign.css" />
+  <link rel="stylesheet" href="src/components/webThreads.css" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     if (window.tailwind) {
@@ -293,38 +294,5 @@
 
   <!-- Toast Notification Region -->
   <div class="toast-region" id="toastRegion" aria-live="polite" aria-label="Notifications"></div>
-
-  <!-- Authenticated Gateway Sign-in Modal for Live Mode -->
-  <div class="login-overlay hidden" id="loginOverlay" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
-    <div class="login-panel">
-      <div class="login-header">
-        <div class="login-logo">
-          <span>Y</span>
-          <span class="login-logo-glow"></span>
-        </div>
-        <div class="eyebrow">PROTECTED WORKSPACE GATEWAY</div>
-        <h1 id="loginTitle">Sign in to YUJ Studio.</h1>
-        <p>Enter your single-operator console password to access the authenticated Social Studio and Engine15 services.</p>
-      </div>
-      <form id="loginForm" class="login-form">
-        <div class="form-group">
-          <label class="form-label" for="loginPassword">
-            Console Password
-            <input type="password" id="loginPassword" name="password" required autocomplete="current-password" placeholder="Enter operator password" />
-          </label>
-        </div>
-        <button class="btn btn-primary btn-full btn-lg" type="submit">
-          <span>Unlock Command Center</span>
-          <i data-icon="arrow"></i>
-        </button>
-      </form>
-      <div class="login-notice">
-        <i data-icon="shield"></i>
-        <p class="login-hint" id="loginHint">
-          Authentication is verified strictly at the same-origin FastAPI gateway. Upstream Social Studio and Renderer API keys remain protected server-side.
-        </p>
-      </div>
-    </div>
-  </div>
 </body>
 </html>
