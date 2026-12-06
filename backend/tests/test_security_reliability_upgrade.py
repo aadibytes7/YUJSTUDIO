@@ -111,7 +111,7 @@ def test_production_config_validation_and_security_headers(tmp_path: Path):
         assert r.headers.get("X-Request-ID", "").startswith("req_")
         assert r.headers.get("X-Content-Type-Options") == "nosniff"
         assert r.headers.get("X-Frame-Options") == "DENY"
-        assert client.get("/flutter_bootstrap.js").status_code == 200
+        assert client.get("/redesign.css").status_code == 200
 
 
 def test_brand_acl_gaps_closed_across_intelligence_accounts_insights_uploads_and_proxy(tmp_path: Path):

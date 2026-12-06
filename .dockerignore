@@ -9,10 +9,5 @@ __pycache__
 *.sqlite
 .env
 frontend/uploads/*
-frontend_backup_before_redesign
-frontend.zip
-frontend_flutter/.dart_tool
-frontend_flutter/build
-frontend_flutter/.idea
 screenshots
 node_modules

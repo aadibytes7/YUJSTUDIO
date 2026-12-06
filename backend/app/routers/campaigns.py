@@ -89,7 +89,7 @@ async def transition_campaign(request: Request, campaign_id: str, payload: Campa
 
 
 @router.get("/ops/overview")
-def ops_overview(request: Request):
+async def ops_overview(request: Request):
     ctx = request.app.state.auth.require_session(request, write=False)
     with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
         kw = dict(
