@@ -953,6 +953,11 @@ async function gatewayFetch(path, options = {}) {
   }
 
   let res;
+  let timeoutId = null;
+  const controller = (!options.signal && typeof AbortController !== 'undefined') ? new AbortController() : null;
+  if (controller && typeof setTimeout === 'function') {
+    timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 10000);
+  }
   try {
     const targetUrl = path.startsWith('http')
       ? path
@@ -961,11 +966,17 @@ async function gatewayFetch(path, options = {}) {
     res = await fetch(targetUrl, {
       ...options,
       headers,
+      signal: options.signal || controller?.signal,
       credentials: 'include',
       cache: 'no-store'
     });
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new Error(`Request timed out (${path}).`);
+    }
     throw new Error('Cannot reach the YUJ console gateway. Check that the server is running.');
+  } finally {
+    if (timeoutId && typeof clearTimeout === 'function') clearTimeout(timeoutId);
   }
 
   // Handle 401 Unauthorized without crashing the script
@@ -1086,25 +1097,24 @@ async function refreshAll(quiet = false) {
       state.data = loadDemo();
       applyDemoData();
     } else {
-      const requests = {
-        accounts: '/v1/accounts',
-        campaigns: '/v1/campaigns?limit=200',
-        plans: '/v1/plans?limit=100',
-        content: '/v1/content?limit=200',
-        jobs: '/v1/jobs?limit=250',
-        production: '/v1/production/jobs?limit=200',
-        ops: '/v1/ops/overview',
-        insights: '/v1/analytics/overview?days=30',
-        productionStatus: '/v1/production/status'
+      const coreRequests = {
+        accounts: () => service('/v1/accounts'),
+        campaigns: () => service('/v1/campaigns?limit=200'),
+        content: () => service('/v1/content?limit=200'),
+        jobs: () => service('/v1/jobs?limit=250'),
+        ops: () => service('/v1/ops/overview'),
+        insights: () => service('/v1/analytics/overview?days=30'),
+        brands: () => gatewayFetch('/api/v1/brands')
       };
-      const arrayKeys = new Set(['accounts', 'campaigns', 'plans', 'content', 'jobs', 'production']);
-      const settled = await Promise.allSettled(Object.entries(requests).map(async ([name, path]) => [name, await service(path)]));
+      const arrayKeys = new Set(['accounts', 'campaigns', 'plans', 'content', 'jobs', 'production', 'brands']);
+      const coreKeys = Object.keys(coreRequests);
+      const settled = await Promise.allSettled(coreKeys.map(k => coreRequests[k]()));
       const failed = [];
       for (let i = 0; i < settled.length; i++) {
         const item = settled[i];
-        const key = Object.keys(requests)[i];
+        const key = coreKeys[i];
         if (item.status === 'fulfilled') {
-          const val = item.value[1];
+          const val = item.value;
           if (arrayKeys.has(key)) {
             state[key] = normalizeListPayload(val, key);
           } else if (key === 'ops') {
@@ -1121,8 +1131,6 @@ async function refreshAll(quiet = false) {
               posts: Array.isArray(obj.posts) ? obj.posts : [],
               groups: Array.isArray(obj.groups) ? obj.groups : []
             };
-          } else if (key === 'productionStatus') {
-            state.productionStatus = normalizeObjectPayload(val, { renderer_configured: false, counts: {} });
           } else {
             state[key] = val;
           }
@@ -1130,61 +1138,11 @@ async function refreshAll(quiet = false) {
           failed.push(key);
         }
       }
-      try {
-        const [
-          brandsList,
-          learningData,
-          strategiesList,
-          wksList,
-          notifRes,
-          prefRes,
-          privRes,
-          monRes,
-        ] = await Promise.allSettled([
-          gatewayFetch('/api/v1/brands'),
-          gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')),
-          gatewayFetch('/api/v1/intelligence/strategies'),
-          gatewayFetch('/api/v1/workspaces'),
-          gatewayFetch('/api/v1/notifications'),
-          gatewayFetch('/api/v1/notifications/preferences'),
-          gatewayFetch('/api/v1/privacy/settings'),
-          gatewayFetch('/api/v1/admin/monitoring'),
-        ]);
-        if (brandsList.status === 'fulfilled' && Array.isArray(brandsList.value)) state.brands = brandsList.value;
-        if (learningData.status === 'fulfilled' && learningData.value) state.learning = learningData.value;
-        if (strategiesList.status === 'fulfilled' && Array.isArray(strategiesList.value)) state.strategies = strategiesList.value;
-        if (wksList.status === 'fulfilled' && wksList.value) {
-          state.workspaces = wksList.value.workspaces || [];
-          state.workspaceId = wksList.value.active_workspace_id || state.workspaceId || state.workspaces[0]?.id || '';
-          const activeWks = state.workspaces.find(w => w.id === state.workspaceId);
-          if (activeWks?.your_role) state.role = activeWks.your_role;
-          if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
-        }
-        if (notifRes.status === 'fulfilled' && notifRes.value) {
-          state.notifications = notifRes.value.notifications || [];
-          state.notificationUnreadCount = notifRes.value.unread_count || 0;
-        }
-        if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
-        if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
-        if (monRes.status === 'fulfilled' && monRes.value) {
-          state.auditData = {
-            monitoring: monRes.value.monitoring,
-            audit_logs: monRes.value.recent_activity || [],
-            account_history: monRes.value.account_history || [],
-            publishing_history: monRes.value.publishing_history || []
-          };
-        }
-      } catch {}
       if (Array.isArray(state.content)) {
         state.content = state.content.map(c => {
           const s = String(c.status || 'draft').toLowerCase();
           return { ...c, status: s === 'in_review' ? 'draft' : s };
         });
-      }
-      if (!isDemo()) {
-        try {
-          state.creativeCapabilities = await gatewayFetch('/api/v1/creative/status');
-        } catch {}
       }
       if (Array.isArray(state.jobs)) {
         state.jobs = state.jobs.map(j => ({
@@ -1199,14 +1157,72 @@ async function refreshAll(quiet = false) {
       if (failed.length && !quiet) {
         toast('Some live modules are unavailable: ' + failed.join(', '), 'error');
       }
-      if (env.rendererConfigured) {
+
+      // Render Command Center immediately with core data, then hydrate secondary modules in background
+      (async () => {
         try {
-          state.renderer = await gatewayFetch('/api/renderer/v1/capabilities');
-        } catch {
-          state.renderer = { error: 'Renderer health unavailable' };
-        }
-      }
-      await resolveMedia();
+          const [
+            plansRes,
+            prodRes,
+            prodStatusRes,
+            learningData,
+            strategiesList,
+            wksList,
+            notifRes,
+            prefRes,
+            privRes,
+            monRes,
+            creativeRes,
+            rendererRes,
+          ] = await Promise.allSettled([
+            service('/v1/plans?limit=100'),
+            service('/v1/production/jobs?limit=200'),
+            service('/v1/production/status'),
+            gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')),
+            gatewayFetch('/api/v1/intelligence/strategies'),
+            gatewayFetch('/api/v1/workspaces'),
+            gatewayFetch('/api/v1/notifications'),
+            gatewayFetch('/api/v1/notifications/preferences'),
+            gatewayFetch('/api/v1/privacy/settings'),
+            gatewayFetch('/api/v1/admin/monitoring'),
+            !isDemo() ? gatewayFetch('/api/v1/creative/status') : Promise.resolve(null),
+            env.rendererConfigured ? gatewayFetch('/api/renderer/v1/capabilities') : Promise.resolve(null),
+          ]);
+          if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
+          if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
+          if (prodStatusRes.status === 'fulfilled') {
+            state.productionStatus = normalizeObjectPayload(prodStatusRes.value, { renderer_configured: false, counts: {} });
+          }
+          if (learningData.status === 'fulfilled' && learningData.value) state.learning = learningData.value;
+          if (strategiesList.status === 'fulfilled' && Array.isArray(strategiesList.value)) state.strategies = strategiesList.value;
+          if (wksList.status === 'fulfilled' && wksList.value) {
+            state.workspaces = wksList.value.workspaces || [];
+            state.workspaceId = wksList.value.active_workspace_id || state.workspaceId || state.workspaces[0]?.id || '';
+            const activeWks = state.workspaces.find(w => w.id === state.workspaceId);
+            if (activeWks?.your_role) state.role = activeWks.your_role;
+            if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId(state.workspaceId);
+          }
+          if (notifRes.status === 'fulfilled' && notifRes.value) {
+            state.notifications = notifRes.value.notifications || [];
+            state.notificationUnreadCount = notifRes.value.unread_count || 0;
+          }
+          if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
+          if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
+          if (monRes.status === 'fulfilled' && monRes.value) {
+            state.auditData = {
+              monitoring: monRes.value.monitoring,
+              audit_logs: monRes.value.recent_activity || [],
+              account_history: monRes.value.account_history || [],
+              publishing_history: monRes.value.publishing_history || []
+            };
+          }
+          if (creativeRes.status === 'fulfilled' && creativeRes.value) state.creativeCapabilities = creativeRes.value;
+          if (rendererRes.status === 'fulfilled' && rendererRes.value) state.renderer = rendererRes.value;
+          await resolveMedia();
+          state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
+          render();
+        } catch {}
+      })();
     }
 
     state.accounts = normalizeListPayload(state.accounts, 'accounts');
