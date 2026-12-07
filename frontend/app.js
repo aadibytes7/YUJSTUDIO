@@ -955,6 +955,41 @@ class ApiError extends Error {
   }
 }
 
+function openSignInModal() {
+  if (typeof document === 'undefined' || typeof openModal !== 'function') return;
+  if ($('modalOverlay')?.classList.contains('open') && $('signInModalForm')) return;
+  openModal('Sign In to YUJ Studio', `
+    <form id="signInModalForm" class="form-stack">
+      <div class="notice info" style="margin-bottom:8px;">
+        ${icon('shield')} Live mode requires an authenticated workspace session.
+      </div>
+      <label class="form-label" for="signInModeSelect">
+        Sign-In Method
+        <select id="signInModeSelect" name="auth_mode">
+          <option value="operator">Operator Key</option>
+          <option value="email">Email &amp; Password</option>
+          <option value="register">Create Workspace Account</option>
+        </select>
+      </label>
+      <label class="form-label" for="signInFullName">
+        Full Name (for registration)
+        <input id="signInFullName" name="full_name" type="text" placeholder="Your name" />
+      </label>
+      <label class="form-label" for="signInEmail">
+        Email Address (for Email / Register)
+        <input id="signInEmail" name="email" type="email" placeholder="you@brand.com" autocomplete="email" />
+      </label>
+      <label class="form-label" for="signInPassword">
+        Password / Operator Key
+        <input id="signInPassword" name="password" type="password" required placeholder="••••••••••••" autocomplete="current-password" />
+      </label>
+      <div class="form-actions">
+        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+      </div>
+    </form>
+  `);
+}
+
 function handleUnauthorizedSession() {
   if (typeof state !== 'undefined') {
     state.csrf = '';
@@ -967,7 +1002,11 @@ function handleUnauthorizedSession() {
   }
   if (typeof document !== 'undefined') {
     const overlay = document.getElementById('loginOverlay');
-    if (overlay) overlay.classList.remove('hidden');
+    if (overlay) {
+      overlay.classList.remove('hidden');
+    } else if (typeof env !== 'undefined' && env.mode === 'live') {
+      openSignInModal();
+    }
   }
 }
 if (typeof window !== 'undefined') {
@@ -7372,7 +7411,48 @@ async function handleForm(form) {
   const obj = Object.fromEntries(fd.entries());
 
   try {
-    if (!isDemo()) assertAuthenticatedForWrite();
+    if (!isDemo() && form.id !== 'signInModalForm') assertAuthenticatedForWrite();
+
+    if (form.id === 'signInModalForm') {
+      const mode = String(obj.auth_mode || 'operator');
+      const password = String(obj.password || '');
+      let ses;
+      if (mode === 'operator') {
+        ses = await gatewayFetch('/api/login', {
+          method: 'POST',
+          body: JSON.stringify({ password })
+        });
+      } else if (mode === 'register') {
+        ses = await gatewayFetch('/api/auth/register', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: String(obj.email || '').trim(),
+            password,
+            full_name: String(obj.full_name || '').trim() || 'Workspace Owner'
+          })
+        });
+      } else {
+        ses = await gatewayFetch('/api/auth/login', {
+          method: 'POST',
+          body: JSON.stringify({
+            email: String(obj.email || '').trim(),
+            password
+          })
+        });
+      }
+      state.csrf = ses?.csrf || '';
+      state.workspaceId = ses?.workspace_id || '';
+      state.role = ses?.role || 'OWNER';
+      state.user = ses?.user || state.user;
+      state.authExpired = false;
+      if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+        window.__yujSyncAuth(state.csrf, env.mode, true, state.workspaceId);
+      }
+      closeModal();
+      await refreshAll(true);
+      toast('Signed in to live workspace.');
+      return;
+    }
     if (form.id === 'newBrandForm') {
       const profile = {
         identity_summary: String(obj.identity_summary || '').trim(),
