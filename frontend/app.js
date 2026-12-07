@@ -1147,12 +1147,16 @@ async function boot() {
         window.__yujSyncAuth(state.csrf, env.mode, !!ses?.authenticated, state.workspaceId);
       }
       if (!ses?.authenticated) {
-        await refreshAll();
+        handleUnauthorizedSession();
         return;
       }
       state.authExpired = false;
       state.user = ses.user || state.user;
-    } catch {
+    } catch (err) {
+      if (err?.status === 401) {
+        handleUnauthorizedSession();
+        return;
+      }
       await refreshAll();
       return;
     }
@@ -1205,6 +1209,7 @@ async function refreshAll(quiet = false) {
       const coreKeys = Object.keys(coreRequests);
       const settled = await Promise.allSettled(coreKeys.map(k => coreRequests[k]()));
       const failed = [];
+      let sawUnauthorized = false;
       for (let i = 0; i < settled.length; i++) {
         const item = settled[i];
         const key = coreKeys[i];
@@ -1230,8 +1235,13 @@ async function refreshAll(quiet = false) {
             state[key] = val;
           }
         } else {
+          if (item.reason?.status === 401) sawUnauthorized = true;
           failed.push(key);
         }
+      }
+      if (sawUnauthorized) {
+        handleUnauthorizedSession();
+        return;
       }
       if (Array.isArray(state.content)) {
         state.content = state.content.map(c => {
