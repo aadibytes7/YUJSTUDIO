@@ -47,12 +47,24 @@ jobs:
         run: ruff check backend
       - name: Vulnerability audit (pip-audit)
         run: pip-audit -r backend/requirements.txt
-      - name: Run PostgreSQL Alembic migrations & restricted role grants
+      - name: Run PostgreSQL Alembic migrations & restricted role grants (with idempotency check)
         env:
           DATABASE_MIGRATION_URL: postgresql+psycopg://yuj:yuj_ci_password@127.0.0.1:5432/yuj_studio
           POSTGRES_APP_USER: yuj_app
           POSTGRES_APP_PASSWORD: yuj_app_ci_password
-        run: python scripts/migrate_and_grant.py
+        run: |
+          python scripts/migrate_and_grant.py
+          python scripts/migrate_and_grant.py
+      - name: Verify Alembic revision state on PostgreSQL
+        env:
+          DATABASE_URL: postgresql+psycopg://yuj:yuj_ci_password@127.0.0.1:5432/yuj_studio
+        run: |
+          cd backend
+          alembic heads
+          alembic history
+          CURRENT_REV="$(alembic current)"
+          echo "$CURRENT_REV"
+          echo "$CURRENT_REV" | grep -q "0007_publish_uniqueness (head)"
       - name: Run pytest suite (SQLite + live PostgreSQL RLS + live Redis)
         env:
           PYTHONPATH: backend
@@ -82,6 +94,7 @@ jobs:
           node frontend/tests/test_master_02_ui.cjs
           node frontend/tests/test_master_03_ui.cjs
           node frontend/tests/test_saas_ui.cjs
+          node frontend/tests/test_api_error_handling.cjs
 
   docker:
     runs-on: ubuntu-latest

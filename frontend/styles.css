@@ -3883,6 +3883,13 @@ html[data-theme="light"] .cal-day-cell.adjacent-month {
 .toast.error i svg {
   color: var(--status-danger);
 }
+.toast.warning {
+  border-color: var(--status-warn-border, #f59e0b);
+  background-color: var(--bg-surface-elevated);
+}
+.toast.warning i svg {
+  color: var(--status-warn, #f59e0b);
+}
 .toast span {
   flex: 1;
   line-height: 1.5;

@@ -27,6 +27,7 @@ def _make_app(tmp_path: Path, transport: httpx.MockTransport | None = None):
         token_encryption_keys=Fernet.generate_key().decode(),
         cookie_secure=False,
         allow_http_upstream=True,
+        public_base_url="https://studio.yuj.test",
         instagram_app_id="ig_app",
         instagram_app_secret="ig_sec",
         instagram_redirect_uri="http://testserver/api/v1/instagram/oauth/callback",
@@ -79,6 +80,10 @@ def test_multi_brand_cms_creative_multi_platform_publish_and_analytics_e2e(tmp_p
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
+        # Media download served from YUJ Studio HTTPS media origin
+        if url.startswith("https://studio.yuj.test/"):
+            return httpx.Response(200, content=_png_bytes(), headers={"content-type": "image/png"})
+
         # Facebook OAuth & Graph
         if "graph.facebook.com" in url and "/oauth/access_token" in url:
             return httpx.Response(200, json={"access_token": "fb_user_tok", "expires_in": 5184000, "scope": "pages_manage_posts,pages_read_engagement"})
@@ -92,7 +97,7 @@ def test_multi_brand_cms_creative_multi_platform_publish_and_analytics_e2e(tmp_p
         if "graph.facebook.com" in url and "/page_99_777/insights" in url:
             return httpx.Response(200, json={"data": [{"name": "post_impressions", "values": [{"value": 1200}]}, {"name": "post_clicks", "values": [{"value": 64}]}]})
 
-        # LinkedIn OAuth & UGC Posts
+        # LinkedIn OAuth & Native Posts API (/rest/images + /rest/posts)
         if "linkedin.com/oauth/v2/accessToken" in url:
             body_txt = request.content.decode("utf-8", errors="ignore")
             if "refresh_token" in body_txt:
@@ -100,20 +105,38 @@ def test_multi_brand_cms_creative_multi_platform_publish_and_analytics_e2e(tmp_p
             return httpx.Response(200, json={"access_token": "li_tok_1", "refresh_token": "li_ref_1", "expires_in": 5184000, "scope": "w_member_social openid profile"})
         if "api.linkedin.com/v2/userinfo" in url:
             return httpx.Response(200, json={"sub": "li_person_42", "name": "Aadi Studio", "email": "studio@yuj.org"})
-        if "api.linkedin.com/v2/ugcPosts" in url:
+        if "api.linkedin.com/rest/images" in url and request.method == "POST":
+            assert request.headers.get("linkedin-version")
+            assert request.headers.get("x-restli-protocol-version") == "2.0.0"
+            return httpx.Response(
+                200,
+                json={"value": {"uploadUrl": "https://www.linkedin.com/dms-uploads/img_9001", "image": "urn:li:image:9001"}},
+            )
+        if "www.linkedin.com/dms-uploads/img_9001" in url and request.method == "PUT":
+            assert len(request.content) > 0
+            return httpx.Response(201)
+        if "api.linkedin.com/rest/images/" in url and request.method == "GET":
+            return httpx.Response(200, json={"status": "AVAILABLE"})
+        if "api.linkedin.com/rest/posts" in url and request.method == "POST":
+            payload = json.loads(request.content)
+            assert payload["author"] == "urn:li:person:li_person_42"
+            assert payload["content"]["media"]["id"] == "urn:li:image:9001"
+            assert payload["lifecycleState"] == "PUBLISHED"
             published_calls.append("linkedin")
             return httpx.Response(201, json={"id": "urn:li:share:9001"}, headers={"x-restli-id": "urn:li:share:9001"})
 
-        # YouTube OAuth, Upload & Analytics
+        # YouTube OAuth, Resumable Upload & Analytics
         if "oauth2.googleapis.com/token" in url:
             return httpx.Response(200, json={"access_token": "yt_tok_1", "refresh_token": "yt_ref_1", "expires_in": 3600, "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly"})
         if "youtube/v3/channels" in url:
             return httpx.Response(200, json={"items": [{"id": "UC_YUJ_1", "snippet": {"title": "Yuj YT", "customUrl": "@yujyt"}, "statistics": {"viewCount": "9500", "subscriberCount": "1400"}}]})
-        if "upload/youtube/v3/videos" in url:
+        if "upload/youtube/v3/videos" in url and request.method == "POST":
+            return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/youtube/v3/session_yt_888"})
+        if "upload/youtube/v3/session_yt_888" in url and request.method == "PUT":
             published_calls.append("youtube")
-            return httpx.Response(200, json={"id": "yt_vid_888"})
+            return httpx.Response(201, json={"id": "yt_vid_888"})
         if "youtube/v3/videos" in url and request.method == "GET":
-            return httpx.Response(200, json={"items": [{"id": "yt_vid_888", "statistics": {"viewCount": "310", "likeCount": "29", "commentCount": "4"}}]})
+            return httpx.Response(200, json={"items": [{"id": "yt_vid_888", "status": {"privacyStatus": "public"}, "processingDetails": {"processingStatus": "succeeded"}, "statistics": {"viewCount": "310", "likeCount": "29", "commentCount": "4"}}]})
 
         return httpx.Response(404, json={"error": f"Unhandled mock URL: {url}"})
 

@@ -939,9 +939,55 @@ const API_BASE_URL = (() => {
   return '';
 })();
 
+const UNCERTAIN_PUBLISH_MESSAGE =
+  'Publishing status unknown. Checking publication status. Please do not retry until the result is verified.';
+
+class ApiError extends Error {
+  constructor(code, message, opts = {}) {
+    super(message);
+    this.name = 'ApiError';
+    this.code = code || 'API_ERROR';
+    this.status = opts.status ?? null;
+    this.payload = opts.payload ?? null;
+    this.isTimeout = Boolean(opts.isTimeout);
+    this.isNetworkError = Boolean(opts.isNetworkError);
+    this.isUncertain = Boolean(opts.isUncertain);
+  }
+}
+
+function handleUnauthorizedSession() {
+  if (typeof state !== 'undefined') {
+    state.csrf = '';
+    state.workspaceId = '';
+    state.role = 'VIEWER';
+    state.authExpired = true;
+  }
+  if (typeof window !== 'undefined' && window.__yujSyncAuth) {
+    window.__yujSyncAuth('', typeof env !== 'undefined' ? env.mode : 'live', false, '');
+  }
+  if (typeof document !== 'undefined') {
+    const overlay = document.getElementById('loginOverlay');
+    if (overlay) overlay.classList.remove('hidden');
+  }
+}
+if (typeof window !== 'undefined') {
+  window.__yujHandleUnauthorized = handleUnauthorizedSession;
+}
+
+async function optionalRead(fn, fallback = null, label = '') {
+  try {
+    const res = await fn();
+    return res === undefined ? fallback : res;
+  } catch (err) {
+    if (err?.status === 401) throw err;
+    console.warn(`Optional read failed${label ? ` (${label})` : ''}:`, err?.message || err);
+    return fallback;
+  }
+}
+
 async function gatewayFetch(path, options = {}) {
   const headers = { ...(options.headers || {}) };
-  if (options.body && !(options.body instanceof FormData)) {
+  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
   if (options.method && options.method.toUpperCase() !== 'GET' && options.method.toUpperCase() !== 'HEAD' && typeof state !== 'undefined' && state.csrf) {
@@ -972,42 +1018,82 @@ async function gatewayFetch(path, options = {}) {
     });
   } catch (err) {
     if (err?.name === 'AbortError') {
-      throw new Error(`Request timed out (${path}).`);
+      throw new ApiError(
+        'TIMEOUT',
+        `Request timed out (${path}).`,
+        { isTimeout: true, isUncertain: true }
+      );
     }
-    throw new Error('Cannot reach the YUJ console gateway. Check that the server is running.');
+    throw new ApiError(
+      'NETWORK_ERROR',
+      'Cannot reach the YUJ console gateway. Check that the server is running.',
+      { isNetworkError: true }
+    );
   } finally {
     if (timeoutId && typeof clearTimeout === 'function') clearTimeout(timeoutId);
   }
 
-  // Handle 401 Unauthorized without crashing the script
-  if (res.status === 401) {
-    return null;
-  }
-
-  // Handle 404 Not Found gracefully
-  if (res.status === 404) {
-    console.warn(`Gateway 404 Not Found for: ${path}`);
-    return null;
-  }
-
   let body = null;
   const type = res.headers?.get('content-type') || '';
-  try {
-    body = type.includes('json') ? await res.json() : await res.text();
-  } catch {
-    body = null;
+  if (res.status !== 204) {
+    if (type.includes('json')) {
+      try {
+        body = await res.json();
+      } catch {
+        if (res.ok) {
+          throw new ApiError('MALFORMED_RESPONSE', 'Server returned an invalid JSON response.', { status: res.status });
+        }
+        body = null;
+      }
+    } else if (typeof res.text === 'function') {
+      try {
+        body = await res.text();
+      } catch {
+        body = null;
+      }
+    }
   }
 
-  if (!res.ok) {
-    if (res.status === 403 && body?.detail === 'Access to requested workspace is denied' && typeof state !== 'undefined') {
+  if (res.status === 401) {
+    if (!isAuthBootstrap) {
+      handleUnauthorizedSession();
+    }
+    const msg = (typeof body?.detail === 'string' && body.detail) || 'Your session has expired. Please sign in again.';
+    throw new ApiError('UNAUTHORIZED', msg, { status: 401, payload: body });
+  }
+
+  if (res.status === 403) {
+    if (body?.detail === 'Access to requested workspace is denied' && typeof state !== 'undefined') {
       state.workspaceId = '';
       if (typeof window !== 'undefined' && window.__yujSetWorkspaceId) window.__yujSetWorkspaceId('');
     }
-    let message = body?.detail?.message || body?.detail || body?.error || body?.message || `Request failed (${res.status})`;
-    if (typeof message !== 'string') message = JSON.stringify(message);
-    throw new Error(message);
+    const msg =
+      (typeof body?.detail === 'string' && body.detail) ||
+      body?.detail?.message ||
+      body?.error ||
+      body?.message ||
+      'You do not have permission to perform this action.';
+    throw new ApiError('FORBIDDEN', msg, { status: 403, payload: body });
   }
 
+  if (res.status === 404) {
+    console.warn(`Gateway 404 Not Found for: ${path}`);
+    const msg =
+      (typeof body?.detail === 'string' && body.detail) ||
+      body?.detail?.message ||
+      body?.error ||
+      body?.message ||
+      `Requested resource not found (${path}).`;
+    throw new ApiError('NOT_FOUND', msg, { status: 404, payload: body });
+  }
+
+  if (!res.ok) {
+    let message = body?.detail?.message || body?.detail || body?.error || body?.message || `Request failed (${res.status})`;
+    if (typeof message !== 'string') message = JSON.stringify(message);
+    throw new ApiError('HTTP_ERROR', message, { status: res.status, payload: body });
+  }
+
+  if (res.status === 204) return null;
   return body;
 }
 
@@ -1064,6 +1150,7 @@ async function boot() {
         await refreshAll();
         return;
       }
+      state.authExpired = false;
       state.user = ses.user || state.user;
     } catch {
       await refreshAll();
@@ -1097,14 +1184,22 @@ async function refreshAll(quiet = false) {
       state.data = loadDemo();
       applyDemoData();
     } else {
+      const coreRead = (fn) => async () => {
+        try {
+          return await fn();
+        } catch (err) {
+          if (err?.status === 404) return null;
+          throw err;
+        }
+      };
       const coreRequests = {
-        accounts: () => service('/v1/accounts'),
-        campaigns: () => service('/v1/campaigns?limit=200'),
-        content: () => service('/v1/content?limit=200'),
-        jobs: () => service('/v1/jobs?limit=250'),
-        ops: () => service('/v1/ops/overview'),
-        insights: () => service('/v1/analytics/overview?days=30'),
-        brands: () => gatewayFetch('/api/v1/brands')
+        accounts: coreRead(() => service('/v1/accounts')),
+        campaigns: coreRead(() => service('/v1/campaigns?limit=200')),
+        content: coreRead(() => service('/v1/content?limit=200')),
+        jobs: coreRead(() => service('/v1/jobs?limit=250')),
+        ops: () => optionalRead(() => service('/v1/ops/overview'), {}, 'ops/overview'),
+        insights: () => optionalRead(() => service('/v1/analytics/overview?days=30'), {}, 'analytics/overview'),
+        brands: coreRead(() => gatewayFetch('/api/v1/brands'))
       };
       const arrayKeys = new Set(['accounts', 'campaigns', 'plans', 'content', 'jobs', 'production', 'brands']);
       const coreKeys = Object.keys(coreRequests);
@@ -1175,18 +1270,18 @@ async function refreshAll(quiet = false) {
             creativeRes,
             rendererRes,
           ] = await Promise.allSettled([
-            service('/v1/plans?limit=100'),
-            service('/v1/production/jobs?limit=200'),
-            service('/v1/production/status'),
-            gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')),
-            gatewayFetch('/api/v1/intelligence/strategies'),
-            gatewayFetch('/api/v1/workspaces'),
-            gatewayFetch('/api/v1/notifications'),
-            gatewayFetch('/api/v1/notifications/preferences'),
-            gatewayFetch('/api/v1/privacy/settings'),
-            gatewayFetch('/api/v1/admin/monitoring'),
-            !isDemo() ? gatewayFetch('/api/v1/creative/status') : Promise.resolve(null),
-            env.rendererConfigured ? gatewayFetch('/api/renderer/v1/capabilities') : Promise.resolve(null),
+            optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
+            optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
+            optionalRead(() => service('/v1/production/status'), { renderer_configured: false, counts: {} }, 'production/status'),
+            optionalRead(() => gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')), null, 'intelligence/learning'),
+            optionalRead(() => gatewayFetch('/api/v1/intelligence/strategies'), [], 'intelligence/strategies'),
+            optionalRead(() => gatewayFetch('/api/v1/workspaces'), null, 'workspaces'),
+            optionalRead(() => gatewayFetch('/api/v1/notifications'), null, 'notifications'),
+            optionalRead(() => gatewayFetch('/api/v1/notifications/preferences'), null, 'notifications/preferences'),
+            optionalRead(() => gatewayFetch('/api/v1/privacy/settings'), null, 'privacy/settings'),
+            optionalRead(() => gatewayFetch('/api/v1/admin/monitoring'), null, 'admin/monitoring'),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/creative/status'), null, 'creative/status') : Promise.resolve(null),
+            env.rendererConfigured ? optionalRead(() => gatewayFetch('/api/renderer/v1/capabilities'), null, 'renderer/capabilities') : Promise.resolve(null),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
@@ -5303,10 +5398,11 @@ function toast(message, type = 'good') {
   if (typeof document === 'undefined') return;
   const region = $('toastRegion');
   if (!region) return;
+  const normalizedType = type === 'warn' ? 'warning' : type;
   const box = document.createElement('div');
-  box.className = 'toast ' + (type === 'error' ? 'error' : '');
+  box.className = 'toast ' + (normalizedType === 'error' ? 'error' : normalizedType === 'warning' ? 'warning' : '');
   box.innerHTML = `
-    ${icon(type === 'error' ? 'alert' : 'circleCheck')}
+    ${icon(normalizedType === 'error' || normalizedType === 'warning' ? 'alert' : 'circleCheck')}
     <span>${e(message)}</span>
     <button type="button" aria-label="Dismiss notification">×</button>
   `;
@@ -6163,7 +6259,78 @@ function notificationsModal() {
 // --------------------------------------------------------------------------
 // 20. FORM & ACTION DISPATCHERS
 // --------------------------------------------------------------------------
+function assertAuthenticatedForWrite() {
+  if (!isDemo() && state.authExpired) {
+    handleUnauthorizedSession();
+    throw new ApiError('UNAUTHORIZED', 'Your session has expired. Please sign in again.', { status: 401 });
+  }
+}
+
+function assertValidResponse(res, message = 'Server returned an empty or invalid response.') {
+  if (res === null || res === undefined) {
+    throw new ApiError('INVALID_RESPONSE', message);
+  }
+  return res;
+}
+
+function notifyScheduleResult(result, label = 'Scheduling') {
+  if (!result || (typeof result !== 'object' && !Array.isArray(result))) {
+    throw new ApiError('INVALID_RESPONSE', `Invalid ${label.toLowerCase()} response from server.`);
+  }
+  const jobs = Array.isArray(result)
+    ? result
+    : Array.isArray(result.jobs)
+      ? result.jobs
+      : null;
+  if (!jobs && typeof result.scheduled_count !== 'number') {
+    throw new ApiError('INVALID_RESPONSE', `Invalid ${label.toLowerCase()} response from server.`);
+  }
+
+  if (jobs && jobs.length > 0) {
+    const norm = j => String(j?.status || '').toUpperCase();
+    const uncertainCount = jobs.filter(j => norm(j) === 'UNCERTAIN').length;
+    const scheduledCount = jobs.filter(j => ['SCHEDULED', 'PROCESSING', 'QUEUED'].includes(norm(j))).length;
+    const publishedCount = jobs.filter(j => norm(j) === 'PUBLISHED').length;
+    const failedCount = jobs.filter(j => norm(j) === 'FAILED').length;
+
+    if (uncertainCount > 0) {
+      toast(UNCERTAIN_PUBLISH_MESSAGE, 'warning');
+      return;
+    }
+    const okCount = scheduledCount + publishedCount;
+    if (okCount > 0 && failedCount === 0) {
+      toast(`Successfully scheduled ${okCount} publishing job(s).`);
+      return;
+    }
+    if (okCount > 0 && failedCount > 0) {
+      toast(`${okCount} scheduled; ${failedCount} failed. Check job details.`, 'warning');
+      return;
+    }
+    toast(`${label} failed. No jobs were scheduled.`, 'error');
+    return;
+  }
+
+  const count = typeof result.scheduled_count === 'number' ? result.scheduled_count : 0;
+  const failedCount = typeof result.failed_count === 'number' ? result.failed_count : 0;
+  if (count > 0 && failedCount === 0) {
+    toast(`Successfully scheduled ${count} publishing job(s).`);
+  } else if (count > 0 && failedCount > 0) {
+    toast(`${count} scheduled; ${failedCount} failed. Check job details.`, 'warning');
+  } else {
+    toast(`${label} failed. No jobs were scheduled.`, 'error');
+  }
+}
+
+function notifyActionError(err) {
+  if (err?.isTimeout || err?.isUncertain) {
+    toast(UNCERTAIN_PUBLISH_MESSAGE, 'warning');
+    return;
+  }
+  toast(err?.message || 'Operation failed.', 'error');
+}
+
 async function sendJSON(path, body, method = 'POST') {
+  assertAuthenticatedForWrite();
   return service(path, { method, body: JSON.stringify(body) });
 }
 
@@ -6177,11 +6344,37 @@ function mutateDemo(fn, notice) {
   if (notice) toast(notice + ' (preview mode)');
 }
 
+const _READ_ONLY_ACTIONS = new Set([
+  'close-modal', 'navigate', 'toggle-theme', 'pulse-filter', 'pulse-hover-point',
+  'pulse-toggle-series', 'perf-date-picker', 'perf-channel-filter', 'set-perf-platform',
+  'perf-campaign-filter', 'perf-hover-point', 'close-palette', 'toggle-campaign-view',
+  'new-campaign', 'focus-campaign', 'review-tab', 'analytics-metric', 'analytics-period',
+  'request-render', 'edit-brand-profile', 'new-brand', 'assistant-quick-prompt',
+  'switch-caption-style', 'use-brief-variant', 'load-strategy-to-plan', 'schedule',
+  'open-bulk-schedule', 'upload-draft', 'calendar-job', 'calendar-view-mode',
+  'calendar-month-prev', 'calendar-month-next', 'calendar-month-today', 'calendar-select-date',
+  'analytics-metric-tab', 'analytics-platform-tab', 'analytics-sort', 'calendar-prev',
+  'calendar-next', 'calendar-today', 'saas-tab', 'open-workspace-switcher',
+  'edit-member-perms', 'open-delete-account', 'logout'
+]);
+
 async function handleAction(btn) {
-  if (!btn || (state.busy && !['close-modal', 'navigate', 'toggle-theme'].includes(btn.dataset?.action))) return;
+  if (!btn) return;
   const act = btn.dataset?.action, id = btn.dataset?.id, target = btn.dataset?.target;
+  const isMutating = !_READ_ONLY_ACTIONS.has(act);
+  if (state.busy && !['close-modal', 'navigate', 'toggle-theme'].includes(act)) return;
+
+  const hadDisabledProp = typeof btn === 'object' && 'disabled' in btn;
+  const prevDisabled = hadDisabledProp ? btn.disabled : false;
+  if (isMutating) {
+    state.busy = true;
+    if (hadDisabledProp) btn.disabled = true;
+  }
 
   try {
+    if (isMutating && !isDemo()) {
+      assertAuthenticatedForWrite();
+    }
     if (act === 'close-modal') return closeModal();
     if (act === 'pulse-filter') {
       openModal('Filter Operations Pulse Date Range', `
@@ -6345,9 +6538,8 @@ async function handleAction(btn) {
         if (state.perfPlatform && state.perfPlatform !== 'all') params.set('platform', state.perfPlatform);
         if (state.perfCampaign) params.set('campaign_id', state.perfCampaign);
         if (state.perfBrand && state.perfBrand !== 'all') params.set('brand_id', state.perfBrand);
-        const res = await fetch(`/api/v1/insights/export.csv?${params.toString()}`, { credentials: 'include' });
-        if (!res.ok) throw new Error('Failed to export analytics CSV');
-        const csvText = await res.text();
+        const csvText = await gatewayFetch(`/api/v1/insights/export.csv?${params.toString()}`);
+        if (typeof csvText !== 'string') throw new ApiError('INVALID_RESPONSE', 'Failed to export analytics CSV');
         if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof document !== 'undefined' && URL.createObjectURL) {
           const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8' });
           const a = document.createElement('a');
@@ -6549,12 +6741,16 @@ async function handleAction(btn) {
     if (act === 'run-approved-automation') {
       const readyIds = state.accounts.filter(a => a.ready && (a.brand === id || a.brand_id === id)).map(a => a.id);
       if (isDemo()) return toast('Demo mode: Level 3 scheduler runs only against Live approved posts.');
-      const res = await gatewayFetch('/api/v1/intelligence/automation/run', {
-        method: 'POST',
-        body: JSON.stringify({ brand_id: id, account_ids: readyIds })
-      });
+      assertAuthenticatedForWrite();
+      const res = assertValidResponse(
+        await gatewayFetch('/api/v1/intelligence/automation/run', {
+          method: 'POST',
+          body: JSON.stringify({ brand_id: id, account_ids: readyIds })
+        }),
+        'Automation run returned an empty response.'
+      );
       await refreshAll(true);
-      toast(`Level 3 scheduler queued ${res.scheduled_count} approved post(s).`);
+      notifyScheduleResult(res, 'Level 3 scheduler');
       return;
     }
     if (act === 'switch-caption-style') {
@@ -6772,10 +6968,23 @@ async function handleAction(btn) {
     }
     if (act === 'reconcile-job') {
       if (isDemo()) return toast('Demo jobs do not require live reconciliation.');
-      await gatewayFetch(`/api/v1/jobs/${encodeURIComponent(id)}/reconcile`, { method: 'POST', body: '{}' });
+      assertAuthenticatedForWrite();
+      const job = assertValidResponse(
+        await gatewayFetch(`/api/v1/jobs/${encodeURIComponent(id)}/reconcile`, { method: 'POST', body: '{}' }),
+        'Reconciliation returned an empty response.'
+      );
       closeModal();
       await refreshAll(true);
-      toast('Reconciliation check finished.');
+      const jobStatus = String(job?.status || '').toUpperCase();
+      if (jobStatus === 'PUBLISHED') {
+        toast('Reconciliation confirmed: post is published.');
+      } else if (jobStatus === 'UNCERTAIN') {
+        toast(UNCERTAIN_PUBLISH_MESSAGE, 'warning');
+      } else if (jobStatus === 'FAILED') {
+        toast(`Reconciliation confirmed failure: ${job.error || 'Publish failed.'}`, 'error');
+      } else {
+        toast(`Reconciliation finished (status: ${jobStatus || 'unknown'}).`, 'warning');
+      }
       return;
     }
     if (act === 'calendar-view-mode') {
@@ -7023,25 +7232,26 @@ async function handleAction(btn) {
       const c = state.content.find(x => x.id === id);
       if (!c || !['draft', 'in_review'].includes(String(c.status).toLowerCase())) return toast('Only draft content can be approved', 'error');
       if (typeof confirm !== 'undefined' && !confirm('Approve this creative for publishing? Verify imagery, factual claims, and copy first.')) return;
-      state.busy = true;
-      try {
-        if (isDemo()) {
-          return mutateDemo(d => {
-            const item = d.content.find(x => x.id === id);
-            if (item) {
-              item.status = 'approved';
-              item.approved_at = new Date().toISOString();
-              item.approved_by = state.user;
-            }
-          }, 'Creative approved by human reviewer');
-        }
-        await sendJSON(`/v1/content/${encodeURIComponent(id)}/approve`, { approver: state.user });
-        closeModal();
-        await refreshAll(true);
-        toast('Creative successfully approved by human reviewer.');
-      } finally {
-        state.busy = false;
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const item = d.content.find(x => x.id === id);
+          if (item) {
+            item.status = 'approved';
+            item.approved_at = new Date().toISOString();
+            item.approved_by = state.user;
+          }
+        }, 'Creative approved by human reviewer');
       }
+      const res = assertValidResponse(
+        await sendJSON(`/v1/content/${encodeURIComponent(id)}/approve`, { approver: state.user }),
+        'Approval failed: empty server response.'
+      );
+      if (res.status && String(res.status).toLowerCase() !== 'approved') {
+        throw new ApiError('INVALID_RESPONSE', `Unexpected approval status: ${res.status}`);
+      }
+      closeModal();
+      await refreshAll(true);
+      toast('Creative successfully approved by human reviewer.');
       return;
     }
     if (act === 'reject') {
@@ -7049,24 +7259,22 @@ async function handleAction(btn) {
       if (!c || !['draft', 'in_review'].includes(String(c.status).toLowerCase())) return toast('Only draft content can be rejected', 'error');
       const reason = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Reason for rejecting this draft:', 'Needs revision') : 'Needs revision';
       if (reason === null) return;
-      state.busy = true;
-      try {
-        if (isDemo()) {
-          return mutateDemo(d => {
-            const item = d.content.find(x => x.id === id);
-            if (item) {
-              item.status = 'rejected';
-              item.rejection_reason = reason;
-            }
-          }, 'Creative rejected');
-        }
-        await sendJSON(`/v1/content/${encodeURIComponent(id)}/reject`, { comment: reason });
-        closeModal();
-        await refreshAll(true);
-        toast('Creative returned to rejected state.');
-      } finally {
-        state.busy = false;
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const item = d.content.find(x => x.id === id);
+          if (item) {
+            item.status = 'rejected';
+            item.rejection_reason = reason;
+          }
+        }, 'Creative rejected');
       }
+      assertValidResponse(
+        await sendJSON(`/v1/content/${encodeURIComponent(id)}/reject`, { comment: reason }),
+        'Rejection failed: empty server response.'
+      );
+      closeModal();
+      await refreshAll(true);
+      toast('Creative returned to rejected state.');
       return;
     }
     if (act === 'campaign-transition') {
@@ -7074,27 +7282,30 @@ async function handleAction(btn) {
       if (!c) return;
       const status = btn.dataset?.status;
       if (status === 'paused' && typeof confirm !== 'undefined' && !confirm('Pause this campaign? Queued posts will be held. In-flight dispatches must settle.')) return;
-      state.busy = true;
-      try {
-        if (isDemo()) {
-          return mutateDemo(d => {
-            const camp = d.campaigns.find(x => x.id === id);
-            if (camp) camp.status = status;
-            if (status === 'paused') {
-              d.jobs.filter(j => j.campaign_id === id && j.status === 'scheduled').forEach(j => { j.status = 'held'; });
-            }
-          }, `Campaign ${status}`);
-        }
-        await sendJSON(`/v1/campaigns/${encodeURIComponent(id)}/transition`, { status, actor: state.user });
-        await refreshAll(true);
-        toast(`Campaign status updated to ${status}.`);
-      } finally {
-        state.busy = false;
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const camp = d.campaigns.find(x => x.id === id);
+          if (camp) camp.status = status;
+          if (status === 'paused') {
+            d.jobs.filter(j => j.campaign_id === id && j.status === 'scheduled').forEach(j => { j.status = 'held'; });
+          }
+        }, `Campaign ${status}`);
       }
+      assertValidResponse(
+        await sendJSON(`/v1/campaigns/${encodeURIComponent(id)}/transition`, { status, actor: state.user }),
+        'Campaign transition failed: empty server response.'
+      );
+      await refreshAll(true);
+      toast(`Campaign status updated to ${status}.`);
       return;
     }
   } catch (err) {
-    toast(err.message, 'error');
+    notifyActionError(err);
+  } finally {
+    if (isMutating) {
+      state.busy = false;
+      if (hadDisabledProp) btn.disabled = prevDisabled;
+    }
   }
 }
 
@@ -7140,12 +7351,18 @@ async function ensureLiveWorkspaceBrandId(requestedBrandId) {
 }
 
 async function handleForm(form) {
-  if (state.busy) return;
+  if (!form || state.busy) return;
   state.busy = true;
+  const submitButtons = typeof form.querySelectorAll === 'function'
+    ? Array.from(form.querySelectorAll('button[type="submit"], input[type="submit"]') || [])
+    : [];
+  const prevButtonStates = submitButtons.map(b => [b, Boolean(b.disabled)]);
+  submitButtons.forEach(b => { b.disabled = true; });
   const fd = new FormData(form);
   const obj = Object.fromEntries(fd.entries());
 
   try {
+    if (!isDemo()) assertAuthenticatedForWrite();
     if (form.id === 'newBrandForm') {
       const profile = {
         identity_summary: String(obj.identity_summary || '').trim(),
@@ -7586,14 +7803,17 @@ async function handleForm(form) {
           });
         }, `Bulk scheduled ${items.length} content item(s)`);
       }
-      const res = await gatewayFetch('/api/v1/calendar/bulk-schedule', {
-        method: 'POST',
-        body: JSON.stringify({ items })
-      });
+      const res = assertValidResponse(
+        await gatewayFetch('/api/v1/calendar/bulk-schedule', {
+          method: 'POST',
+          body: JSON.stringify({ items })
+        }),
+        'Bulk scheduling returned an empty response.'
+      );
       closeModal();
       await refreshAll(true);
       if (state.page === 'calendar') await loadCalendar();
-      toast(`Bulk scheduled ${res.scheduled_count} publishing job(s).`);
+      notifyScheduleResult(res, 'Bulk scheduling');
       return;
     }
 
@@ -7625,10 +7845,13 @@ async function handleForm(form) {
           });
         }, 'Approved creative scheduled for publishing');
       }
-      await sendJSON(`/v1/content/${encodeURIComponent(id)}/schedule`, payload);
+      const res = assertValidResponse(
+        await sendJSON(`/v1/content/${encodeURIComponent(id)}/schedule`, payload),
+        'Scheduling returned an empty response.'
+      );
       closeModal();
       await refreshAll(true);
-      toast(`Scheduled ${accounts.length} publishing job(s).`);
+      notifyScheduleResult(res, 'Scheduling');
       return;
     }
 
@@ -7846,9 +8069,10 @@ async function handleForm(form) {
       return logout();
     }
   } catch (ex) {
-    toast(ex.message, 'error');
+    notifyActionError(ex);
   } finally {
     state.busy = false;
+    prevButtonStates.forEach(([b, wasDisabled]) => { b.disabled = wasDisabled; });
   }
 }
 

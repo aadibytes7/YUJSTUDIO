@@ -340,10 +340,28 @@ export function ensureQuickPublishDrawer() {
           scheduledAt: iso,
           timezone: tz,
         });
-        setStatus({
-          stage: 'SCHEDULED',
-          detail: `Scheduled ${jobs.length} Instagram job(s) for ${new Date(dtVal).toLocaleString()}.`,
-        });
+        const jobList = Array.isArray(jobs) ? jobs : Array.isArray(jobs?.jobs) ? jobs.jobs : [];
+        if (!jobList.length) {
+          throw new Error('Scheduling failed. No jobs were scheduled.');
+        }
+        const scheduledCount = jobList.filter((j) => ['SCHEDULED', 'PROCESSING', 'QUEUED'].includes(String(j?.status || '').toUpperCase())).length;
+        const failedCount = jobList.filter((j) => String(j?.status || '').toUpperCase() === 'FAILED').length;
+        if (scheduledCount > 0 && failedCount === 0) {
+          setStatus({
+            stage: 'SCHEDULED',
+            detail: `Scheduled ${scheduledCount} Instagram job(s) for ${new Date(dtVal).toLocaleString()}.`,
+          });
+        } else if (scheduledCount > 0 && failedCount > 0) {
+          setStatus({
+            stage: 'FAILED',
+            detail: `${scheduledCount} scheduled; ${failedCount} failed. Check job details.`,
+          });
+        } else {
+          setStatus({
+            stage: 'FAILED',
+            detail: 'Scheduling failed. No jobs were scheduled.',
+          });
+        }
         window.dispatchEvent(new CustomEvent('yuj:refresh'));
       } else {
         setStatus({ stage: 'PUBLISHING' });
@@ -373,7 +391,14 @@ export function ensureQuickPublishDrawer() {
         window.dispatchEvent(new CustomEvent('yuj:refresh'));
       }
     } catch (err) {
-      setStatus({ stage: 'FAILED', detail: formatMetaError(err) });
+      if (err?.isTimeout || err?.isUncertain) {
+        setStatus({
+          stage: 'UNCERTAIN',
+          detail: 'Publishing status unknown. Checking publication status. Please do not retry until the result is verified.',
+        });
+      } else {
+        setStatus({ stage: 'FAILED', detail: formatMetaError(err) });
+      }
     } finally {
       submitBtn.disabled = false;
     }
