@@ -44,23 +44,44 @@ export async function apiFetch(path, options = {}) {
   const method = (options.method || 'GET').toUpperCase();
   const headers = { ...(options.headers || {}) };
 
-  if (options.body && !(options.body instanceof FormData) && !headers['Content-Type']) {
+  const isFormData = typeof FormData !== 'undefined' && options.body instanceof FormData;
+  if (options.body != null && !isFormData && !headers['Content-Type']) {
     headers['Content-Type'] = 'application/json';
   }
-  if (method !== 'GET' && method !== 'HEAD' && csrfToken) {
+  if (method !== 'GET' && method !== 'HEAD' && csrfToken && !headers['X-CSRF-Token']) {
     headers['X-CSRF-Token'] = csrfToken;
   }
+
   const isAuthBootstrap = /^\/api\/(?:config|session|login|logout|auth\/)/.test(path);
   if (!isAuthBootstrap && activeWorkspaceId && !headers['X-YUJ-Workspace-Id']) {
     headers['X-YUJ-Workspace-Id'] = activeWorkspaceId;
   }
 
   const url = path.startsWith('http') ? path : `${getApiBase()}${path}`;
+
+  // Give publish/media/finalize routes 90s; other calls 45s; allow 0 to disable client timeout.
+  const defaultTimeout = /\/publish\/|\/media|\/finalize/.test(path) ? 90000 : 45000;
+  const timeoutMs = options.timeoutMs ?? defaultTimeout;
+
   let res;
   let timeoutId = null;
-  const controller = (!options.signal && typeof AbortController !== 'undefined') ? new AbortController() : null;
-  if (controller && typeof setTimeout === 'function') {
-    timeoutId = setTimeout(() => controller.abort(), options.timeoutMs || 10000);
+  let timedOut = false;
+
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const signals = [];
+  if (options.signal) signals.push(options.signal);
+  if (controller) signals.push(controller.signal);
+
+  const combinedSignal =
+    signals.length > 1 && typeof AbortSignal !== 'undefined' && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any(signals)
+      : controller?.signal || options.signal;
+
+  if (controller && timeoutMs > 0 && typeof setTimeout === 'function') {
+    timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, timeoutMs);
   }
 
   try {
@@ -68,15 +89,26 @@ export async function apiFetch(path, options = {}) {
       ...options,
       method,
       headers,
-      signal: options.signal || controller?.signal,
-      credentials: 'include',
-      cache: 'no-store',
+      signal: combinedSignal,
+      credentials: options.credentials ?? 'include',
+      cache: options.cache ?? 'no-store',
     });
   } catch (err) {
-    if (err?.name === 'AbortError') {
-      throw new ApiError('TIMEOUT', `Request timed out (${path}).`, { isTimeout: true, isUncertain: true });
+    if (timedOut) {
+      throw new ApiError('TIMEOUT', `Request timed out after ${timeoutMs}ms (${path}).`, {
+        isTimeout: true,
+        isUncertain: true,
+      });
     }
-    throw new ApiError('NETWORK_ERROR', 'Unable to communicate with the server.', { isNetworkError: true });
+    if (err?.name === 'AbortError') {
+      throw new ApiError('ABORTED', `Request cancelled (${path}).`, {
+        isUncertain: true,
+      });
+    }
+    throw new ApiError('NETWORK_ERROR', 'Unable to communicate with the server.', {
+      isNetworkError: true,
+      isUncertain: method !== 'GET' && method !== 'HEAD',
+    });
   } finally {
     if (timeoutId && typeof clearTimeout === 'function') clearTimeout(timeoutId);
   }
@@ -84,12 +116,14 @@ export async function apiFetch(path, options = {}) {
   const contentType = res.headers?.get('content-type') || '';
   let data = null;
   if (res.status !== 204) {
-    if (contentType.includes('json')) {
+    if (contentType.includes('json') || contentType.includes('+json')) {
       try {
         data = await res.json();
       } catch {
         if (res.ok) {
-          throw new ApiError('MALFORMED_RESPONSE', 'Server returned an invalid JSON response.', { status: res.status });
+          throw new ApiError('MALFORMED_RESPONSE', 'Server returned an invalid JSON response.', {
+            status: res.status,
+          });
         }
         data = null;
       }
@@ -98,28 +132,32 @@ export async function apiFetch(path, options = {}) {
     }
   }
 
+  const extractDetail = (fallback) => {
+    const raw = data && typeof data === 'object' ? (data.detail ?? data.error ?? data.message) : data;
+    if (!raw) return fallback;
+    return typeof raw === 'string' ? raw : JSON.stringify(raw);
+  };
+
   if (res.status === 401) {
     if (!isAuthBootstrap && typeof window !== 'undefined' && typeof window.__yujHandleUnauthorized === 'function') {
       window.__yujHandleUnauthorized();
     }
-    const detail = (data && (data.detail || data.error || data.message)) || 'Your session has expired. Please sign in again.';
-    throw new ApiError('UNAUTHORIZED', typeof detail === 'string' ? detail : JSON.stringify(detail), {
+    throw new ApiError('UNAUTHORIZED', extractDetail('Your session has expired. Please sign in again.'), {
       status: 401,
       payload: data,
     });
   }
 
   if (res.status === 403) {
-    const detail = (data && (data.detail || data.error || data.message)) || 'You do not have permission to perform this action.';
-    throw new ApiError('FORBIDDEN', typeof detail === 'string' ? detail : JSON.stringify(detail), {
+    throw new ApiError('FORBIDDEN', extractDetail('You do not have permission to perform this action.'), {
       status: 403,
       payload: data,
     });
   }
 
   if (!res.ok) {
-    const detail = (data && (data.detail || data.error || data.message)) || `Request failed with status ${res.status}.`;
-    throw new ApiError(res.status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR', typeof detail === 'string' ? detail : JSON.stringify(detail), {
+    const code = res.status === 404 ? 'NOT_FOUND' : res.status === 400 ? 'BAD_REQUEST' : 'HTTP_ERROR';
+    throw new ApiError(code, extractDetail(`Request failed with status ${res.status}.`), {
       status: res.status,
       payload: data,
     });
