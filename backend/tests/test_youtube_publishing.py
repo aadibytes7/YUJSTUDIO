@@ -6,7 +6,13 @@ import json
 import httpx
 import pytest
 
-from app.services.native_publish import NativePublishError, publish_youtube
+from app.services.native_publish import (
+    NativePublishError,
+    fetch_youtube_analytics,
+    list_youtube_comments,
+    publish_youtube,
+    reply_youtube_comment,
+)
 
 
 @pytest.mark.asyncio
@@ -158,3 +164,100 @@ async def test_youtube_unconfirmed_processing_and_invalid_mime():
         with pytest.raises(NativePublishError) as exc2:
             await publish_youtube(client, "yt_tok", ["https://media.example/not_a_video.png"], "Title")
         assert exc2.value.code == "INVALID_VIDEO"
+
+
+@pytest.mark.asyncio
+async def test_youtube_scheduled_publish_with_tags_and_thumbnail():
+    video = b"video-bytes"
+    thumb = b"jpeg-bytes"
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.host == "media.example" and req.url.path == "/v.mp4":
+            return httpx.Response(200, content=video, headers={"content-type": "video/mp4"})
+        if req.url.host == "media.example" and req.url.path == "/thumb.jpg":
+            return httpx.Response(200, content=thumb, headers={"content-type": "image/jpeg"})
+        if req.method == "POST" and req.url.path == "/upload/youtube/v3/videos":
+            meta = json.loads(req.content)
+            assert meta["snippet"]["tags"] == ["shorts", "ai"]
+            assert meta["status"]["privacyStatus"] == "private"
+            assert meta["status"]["publishAt"] == "2026-12-20T12:00:00Z"
+            return httpx.Response(200, headers={"Location": "https://www.googleapis.com/upload/sched_1"})
+        if req.method == "PUT":
+            return httpx.Response(201, json={"id": "yt_sched_1"})
+        if req.method == "GET" and req.url.path == "/youtube/v3/videos":
+            return httpx.Response(
+                200,
+                json={"items": [{"status": {"privacyStatus": "private"}, "processingDetails": {"processingStatus": "succeeded"}}]},
+            )
+        if req.method == "POST" and req.url.path == "/upload/youtube/v3/thumbnails/set":
+            assert req.url.params["videoId"] == "yt_sched_1"
+            assert req.content == thumb
+            return httpx.Response(200, json={"items": [{}]})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        out = await publish_youtube(
+            client,
+            "yt_tok",
+            ["https://media.example/v.mp4"],
+            "Scheduled Short\nBody",
+            tags=["shorts", "ai"],
+            publish_at="2026-12-20T12:00:00Z",
+            thumbnail_url="https://media.example/thumb.jpg",
+        )
+    assert out["remote_media_id"] == "yt_sched_1"
+    assert out["receipt"]["scheduled_publish_at"] == "2026-12-20T12:00:00Z"
+    assert out["receipt"]["thumbnail_set"] is True
+
+
+@pytest.mark.asyncio
+async def test_youtube_comments_reply_and_analytics():
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.method == "GET" and req.url.path == "/youtube/v3/commentThreads":
+            return httpx.Response(
+                200,
+                json={
+                    "items": [
+                        {
+                            "id": "th_1",
+                            "snippet": {
+                                "channelId": "ch_1",
+                                "totalReplyCount": 1,
+                                "topLevelComment": {"snippet": {"textOriginal": "Great video!", "authorDisplayName": "Alice"}},
+                            },
+                            "replies": {"comments": [{"snippet": {"authorChannelId": {"value": "ch_1"}}}]},
+                        }
+                    ]
+                },
+            )
+        if req.method == "POST" and req.url.path == "/youtube/v3/comments":
+            body = json.loads(req.content)
+            assert body["snippet"]["parentId"] == "th_1"
+            assert body["snippet"]["textOriginal"] == "Thanks!"
+            return httpx.Response(200, json={"id": "rep_1"})
+        if req.method == "GET" and req.url.host == "youtubeanalytics.googleapis.com":
+            return httpx.Response(
+                200,
+                json={
+                    "columnHeaders": [
+                        {"name": "views"},
+                        {"name": "shares"},
+                        {"name": "likes"},
+                        {"name": "comments"},
+                        {"name": "subscribersGained"},
+                        {"name": "averageViewPercentage"},
+                    ],
+                    "rows": [[1200, 15, 90, 8, 12, 84.5]],
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        comments = await list_youtube_comments(client, "yt_tok", "yt_1")
+        assert comments == [{"id": "th_1", "text": "Great video!", "author": "Alice", "replies": 1, "my_reply": True}]
+        rep = await reply_youtube_comment(client, "yt_tok", "th_1", "Thanks!")
+        assert rep["id"] == "rep_1"
+        stats = await fetch_youtube_analytics(client, "yt_tok", "yt_1", "2026-12-01")
+        assert stats["shares"] == 15
+        assert stats["subscribersGained"] == 12
+        assert stats["averageViewPercentage"] == 84.5

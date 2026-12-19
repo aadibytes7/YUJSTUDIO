@@ -5,6 +5,7 @@ Unknown outcomes after a publication request must be reconciled, not retried.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import asyncio
 import json
 import os
@@ -191,16 +192,35 @@ async def publish_linkedin(client, author, token, kind, urls, caption, alt_text=
     return _receipt("linkedin", ident, f"https://www.linkedin.com/feed/update/{ident}/", author_urn=author)
 
 
-async def publish_youtube(client, token, urls, caption):
+async def publish_youtube(
+    client,
+    token,
+    urls,
+    caption,
+    *,
+    tags: list[str] | None = None,
+    publish_at: str | None = None,
+    made_for_kids: bool = False,
+    category_id: str = "22",
+    thumbnail_url: str | None = None,
+):
     if len(urls) != 1:
         raise NativePublishError("INVALID_VIDEO", "YouTube requires exactly one approved video")
     headers = {"Authorization": f"Bearer {token}"}
     title = (caption.splitlines() or ["YUJ Studio Video"])[0][:95]
+    snippet: dict = {"title": title, "description": caption[:4900], "categoryId": category_id}
+    if tags:
+        snippet["tags"] = tags
+    status_payload: dict = {"privacyStatus": "private" if publish_at else "public"}
+    if publish_at:
+        status_payload["publishAt"] = publish_at
+    if made_for_kids or publish_at:
+        status_payload["selfDeclaredMadeForKids"] = made_for_kids
     async with _media_file(client, urls[0], 200 * 1024**2) as (file, size, mime):
         if mime not in {"video/mp4", "video/quicktime", "application/octet-stream"}:
             raise NativePublishError("INVALID_VIDEO", "Unsupported video MIME type")
         mime = "video/mp4" if mime == "application/octet-stream" else mime
-        init = await client.post("https://www.googleapis.com/upload/youtube/v3/videos", params={"part": "snippet,status", "uploadType": "resumable"}, headers={**headers, "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": mime}, json={"snippet": {"title": title, "description": caption[:4900], "categoryId": "22"}, "status": {"privacyStatus": "public"}})
+        init = await client.post("https://www.googleapis.com/upload/youtube/v3/videos", params={"part": "snippet,status", "uploadType": "resumable"}, headers={**headers, "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": mime}, json={"snippet": snippet, "status": status_payload})
         _check(init, "YouTube upload initialization")
         upload = _https(init.headers.get("location", ""), ("googleapis.com", "youtube.com"))
         offset = 0
@@ -225,9 +245,90 @@ async def publish_youtube(client, token, urls, caption):
     ident = str((data or {}).get("id") or "")
     if not ident:
         raise NativePublishError("MISSING_REMOTE_ID", "YouTube upload not confirmed", True)
-    # The server may make new uploads private or require processing. Never call these published.
+    # The server may make new uploads private or require processing. Never call unscheduled private uploads published.
     status = _json(await client.get("https://www.googleapis.com/youtube/v3/videos", params={"part": "status,processingDetails", "id": ident}, headers=headers), "YouTube verification", final=True)
     item = (status.get("items") or [{}])[0]
-    if (item.get("status") or {}).get("privacyStatus") != "public" or (item.get("processingDetails") or {}).get("processingStatus") != "succeeded":
+    privacy_ok = (item.get("status") or {}).get("privacyStatus") == ("private" if publish_at else "public")
+    if not privacy_ok or (item.get("processingDetails") or {}).get("processingStatus") != "succeeded":
         raise NativePublishError("YOUTUBE_PROCESSING", f"Video {ident} uploaded; public publication not yet verified. Do not re-upload.", True)
-    return _receipt("youtube", ident, f"https://www.youtube.com/watch?v={ident}", title=title)
+    thumbnail_set = False
+    if thumbnail_url:
+        thumbnail_set = await set_youtube_thumbnail(client, token, ident, thumbnail_url)
+    return _receipt("youtube", ident, f"https://www.youtube.com/watch?v={ident}", title=title, scheduled_publish_at=publish_at, thumbnail_set=thumbnail_set)
+
+
+async def set_youtube_thumbnail(client, token: str, video_id: str, thumbnail_url: str) -> bool:
+    """Upload a custom JPEG/PNG thumbnail for an uploaded YouTube video."""
+    headers = {"Authorization": f"Bearer {token}"}
+    async with _media_file(client, thumbnail_url, 2 * 1024**2) as (file, _size, mime):
+        if mime not in {"image/jpeg", "image/png", "application/octet-stream"}:
+            raise NativePublishError("INVALID_THUMBNAIL", "YouTube thumbnails must be JPEG or PNG")
+        content_type = "image/jpeg" if mime == "application/octet-stream" else mime
+        resp = await client.post(
+            "https://www.googleapis.com/upload/youtube/v3/thumbnails/set",
+            params={"videoId": video_id},
+            headers={**headers, "Content-Type": content_type},
+            content=file.read(),
+        )
+        _check(resp, "YouTube thumbnail upload")
+    return True
+
+
+async def list_youtube_comments(client, token: str, video_id: str, max_results: int = 50) -> list[dict]:
+    """List top-level YouTube comment threads and whether the channel owner already replied."""
+    headers = {"Authorization": f"Bearer {token}"}
+    resp = await client.get(
+        "https://www.googleapis.com/youtube/v3/commentThreads",
+        params={"part": "snippet,replies", "videoId": video_id, "maxResults": min(max(1, max_results), 100), "order": "time"},
+        headers=headers,
+    )
+    data = _json(resp, "YouTube comment threads")
+    out = []
+    for thread in data.get("items") or []:
+        snip = thread.get("snippet") or {}
+        top = (snip.get("topLevelComment") or {}).get("snippet") or {}
+        channel_id = snip.get("channelId")
+        replies = (thread.get("replies") or {}).get("comments") or []
+        out.append({
+            "id": thread.get("id"),
+            "text": top.get("textOriginal", ""),
+            "author": top.get("authorDisplayName", ""),
+            "replies": int(snip.get("totalReplyCount") or 0),
+            "my_reply": any(((c.get("snippet") or {}).get("authorChannelId") or {}).get("value") == channel_id for c in replies),
+        })
+    return out
+
+
+async def reply_youtube_comment(client, token: str, parent_id: str, text: str) -> dict:
+    """Post a reply to a YouTube comment thread."""
+    if not text.strip():
+        raise NativePublishError("EMPTY_REPLY", "Reply text cannot be empty")
+    headers = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
+    resp = await client.post(
+        "https://www.googleapis.com/youtube/v3/comments",
+        params={"part": "snippet"},
+        headers=headers,
+        json={"snippet": {"parentId": parent_id, "textOriginal": text.strip()}},
+    )
+    return _json(resp, "YouTube comment reply", final=True)
+
+
+async def fetch_youtube_analytics(client, token: str, video_id: str, since_date: str, until_date: str | None = None) -> dict:
+    """Fetch per-video YouTube Analytics v2 metrics (views, shares, likes, comments, subscribersGained, averageViewPercentage)."""
+    end_date = until_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    resp = await client.get(
+        "https://youtubeanalytics.googleapis.com/v2/reports",
+        params={
+            "ids": "channel==MINE",
+            "startDate": since_date,
+            "endDate": end_date,
+            "metrics": "views,shares,likes,comments,subscribersGained,averageViewPercentage",
+            "filters": f"video=={video_id}",
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    data = _json(resp, "YouTube Analytics v2 report")
+    headers_list = data.get("columnHeaders") or []
+    rows = data.get("rows") or []
+    row = rows[0] if rows else []
+    return {h.get("name"): (row[i] if i < len(row) else 0) for i, h in enumerate(headers_list) if h.get("name")}

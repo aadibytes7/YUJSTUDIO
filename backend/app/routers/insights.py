@@ -1,12 +1,15 @@
 """Instagram Insights sync and analytics endpoints."""
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import PlainTextResponse
+from pydantic import BaseModel
 
 from app.models.entities import InstagramAccount
 from app.repositories.base import get_owned
 from app.security.auth import AuthService
+from app.services.native_publish import NativePublishError
 
 router = APIRouter(prefix="/api/v1/insights", tags=["insights"])
 
@@ -97,3 +100,52 @@ async def insights_export_csv(
         media_type="text/csv; charset=utf-8",
         headers={"Content-Disposition": 'attachment; filename="yuj-analytics-report.csv"'},
     )
+
+
+class YouTubeReplyIn(BaseModel):
+    text: str
+
+
+def _require_youtube_token(request: Request, account_id: str, *, write: bool = False, capability: str | None = None) -> tuple[object, str]:
+    ctx = request.app.state.auth.require_session(request, write=write, capability=capability)
+    with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+        acc = get_owned(db, InstagramAccount, account_id, ctx.user_id, workspace_id=ctx.workspace_id)
+        if not acc or (acc.platform or "").lower() != "youtube":
+            raise HTTPException(404, "YouTube account not found")
+        AuthService.assert_brand_permission(db, ctx, acc.brand_id, "publish" if write else "view")
+        token = request.app.state.social_oauth.get_decrypted_token(acc)
+    return ctx, token
+
+
+@router.get("/youtube/{account_id}/{video_id}/analytics")
+async def youtube_video_analytics(
+    request: Request,
+    account_id: str,
+    video_id: str,
+    since: str | None = None,
+    until: str | None = None,
+):
+    _, token = _require_youtube_token(request, account_id, write=False)
+    since_date = since or (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+    try:
+        return await request.app.state.social_insights.get_youtube_video_analytics(token, video_id, since_date, until_date=until)
+    except NativePublishError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.get("/youtube/{account_id}/{video_id}/comments")
+async def youtube_video_comments(request: Request, account_id: str, video_id: str, max_results: int = 50):
+    _, token = _require_youtube_token(request, account_id, write=False)
+    try:
+        return {"items": await request.app.state.social_insights.get_youtube_comments(token, video_id, max_results=max_results)}
+    except NativePublishError as exc:
+        raise HTTPException(400, exc.message) from exc
+
+
+@router.post("/youtube/{account_id}/comments/{parent_id}/reply")
+async def youtube_comment_reply(request: Request, account_id: str, parent_id: str, payload: YouTubeReplyIn):
+    _, token = _require_youtube_token(request, account_id, write=True, capability="schedule_publish")
+    try:
+        return await request.app.state.social_insights.post_youtube_comment_reply(token, parent_id, payload.text)
+    except NativePublishError as exc:
+        raise HTTPException(400, exc.message) from exc

@@ -22,7 +22,15 @@ from app.models.entities import AuditLog, InstagramAccount, OAuthState
 from app.repositories.base import get_owned, resolve_owned_brand_id
 from app.security.crypto import TokenCipher
 from app.services.notification_service import NotificationService
-from app.services.native_publish import NativePublishError, publish_facebook, publish_linkedin, publish_youtube
+from app.services.native_publish import (
+    NativePublishError,
+    fetch_youtube_analytics,
+    list_youtube_comments,
+    publish_facebook,
+    publish_linkedin,
+    publish_youtube,
+    reply_youtube_comment,
+)
 
 SUPPORTED_PLATFORMS = ("instagram", "facebook", "linkedin", "youtube")
 
@@ -54,7 +62,11 @@ PLATFORM_SPECS: dict[str, dict[str, Any]] = {
     "youtube": {
         "label": "YouTube",
         "supported_content_types": ("reel", "short_form_video"),
-        "required_scopes": ("https://www.googleapis.com/auth/youtube.upload",),
+        "required_scopes": (
+            "https://www.googleapis.com/auth/youtube.upload",
+            "https://www.googleapis.com/auth/youtube.force-ssl",
+            "https://www.googleapis.com/auth/yt-analytics.readonly",
+        ),
         "supports_refresh_token": True,
         "text_only_allowed": False,
         "recommended_dimensions": {"short_form_video": "1080x1920", "thumbnail": "1280x720"},
@@ -182,7 +194,7 @@ class MultiPlatformOAuthService:
                 "state": raw_state,
                 "access_type": "offline",
                 "prompt": "consent",
-                "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/yt-analytics.readonly",
+                "scope": "https://www.googleapis.com/auth/youtube.upload https://www.googleapis.com/auth/youtube.readonly https://www.googleapis.com/auth/youtube.force-ssl https://www.googleapis.com/auth/yt-analytics.readonly",
             }
             auth_url = f"https://accounts.google.com/o/oauth2/v2/auth?{urlencode(params)}"
 
@@ -757,6 +769,24 @@ class MultiPlatformInsightsService:
                         if st.get("commentCount") is not None:
                             metrics["comments"] = int(st["commentCount"])
                             statuses["comments"] = "ok"
+                since_date = (datetime.now(timezone.utc) - timedelta(days=30)).strftime("%Y-%m-%d")
+                try:
+                    yt_analytics = await fetch_youtube_analytics(client, access_token, remote_id, since_date)
+                except (NativePublishError, httpx.RequestError):
+                    yt_analytics = {}
+                if yt_analytics:
+                    if yt_analytics.get("shares") is not None:
+                        metrics["shares"] = int(yt_analytics["shares"])
+                        statuses["shares"] = "ok"
+                    if yt_analytics.get("subscribersGained") is not None:
+                        metrics["subscribers_gained"] = int(yt_analytics["subscribersGained"])
+                        statuses["subscribers_gained"] = "ok"
+                    if yt_analytics.get("averageViewPercentage") is not None:
+                        metrics["average_view_percentage"] = float(yt_analytics["averageViewPercentage"])
+                        statuses["average_view_percentage"] = "ok"
+                    if metrics["views"] is None and yt_analytics.get("views") is not None:
+                        metrics["views"] = int(yt_analytics["views"])
+                        statuses["views"] = "ok"
             elif p == "linkedin":
                 resp = await client.get(
                     f"https://api.linkedin.com/v2/socialActions/{remote_id}",
@@ -774,3 +804,15 @@ class MultiPlatformInsightsService:
                         statuses["comments"] = "ok"
 
         return metrics, statuses
+
+    async def get_youtube_video_analytics(self, access_token: str, video_id: str, since_date: str, until_date: str | None = None) -> dict[str, Any]:
+        async with self._client() as client:
+            return await fetch_youtube_analytics(client, access_token, video_id, since_date, until_date=until_date)
+
+    async def get_youtube_comments(self, access_token: str, video_id: str, max_results: int = 50) -> list[dict[str, Any]]:
+        async with self._client() as client:
+            return await list_youtube_comments(client, access_token, video_id, max_results=max_results)
+
+    async def post_youtube_comment_reply(self, access_token: str, parent_id: str, text: str) -> dict[str, Any]:
+        async with self._client() as client:
+            return await reply_youtube_comment(client, access_token, parent_id, text)
