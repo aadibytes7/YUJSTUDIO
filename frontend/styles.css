@@ -5172,7 +5172,38 @@ dialog.qp-drawer[open] {
   display: flex;
   gap: 10px;
   flex-wrap: wrap;
+  align-items: center;
   margin-bottom: 16px;
+}
+
+.ig-brand-select,
+.ig-new-brand-input {
+  background: var(--bg-surface-elevated, #1B2635);
+  color: var(--text-primary, #F3F6FA);
+  border: 1px solid var(--border-subtle, rgba(148, 163, 184, 0.28));
+  border-radius: var(--radius-md, 10px);
+  padding: 9px 12px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  min-height: 38px;
+  min-width: 210px;
+}
+
+.ig-brand-select option {
+  background: var(--bg-surface-elevated, #1B2635);
+  color: var(--text-primary, #F3F6FA);
+}
+
+.ig-new-brand-input::placeholder {
+  color: var(--text-muted, #94A3B8);
+  opacity: 1;
+}
+
+.ig-brand-select:focus,
+.ig-new-brand-input:focus {
+  outline: none;
+  border-color: var(--primary-accent, #FF7425);
+  box-shadow: 0 0 0 2px rgba(255, 116, 37, 0.22);
 }
 
 .ig-personal-warning {
