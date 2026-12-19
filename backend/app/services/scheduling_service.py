@@ -896,7 +896,7 @@ class SchedulingService:
                             "brand_id": j.brand_id,
                             "account_id": j.instagram_account_id,
                             "platform": j.platform or "instagram",
-                            "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
+                            "scheduled_at": (j.scheduled_at.replace(tzinfo=timezone.utc) if j.scheduled_at.tzinfo is None else j.scheduled_at.astimezone(timezone.utc)).isoformat() if j.scheduled_at else None,
                             "reason": "Same account scheduled nearby" if same_account else "Same brand scheduled in time window",
                         }
                     )

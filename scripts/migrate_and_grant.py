@@ -47,21 +47,20 @@ def main() -> int:
         try:
             with engine.begin() as conn:
                 if app_password:
+                    exists = conn.execute(
+                        text("SELECT 1 FROM pg_roles WHERE rolname = :u"),
+                        {"u": safe_user},
+                    ).scalar_one_or_none()
+                    quoted_pwd = conn.execute(
+                        text("SELECT quote_literal(:p)"),
+                        {"p": app_password},
+                    ).scalar_one()
+                    verb = "ALTER" if exists else "CREATE"
                     conn.execute(
                         text(
-                            """
-                            DO $$
-                            BEGIN
-                              IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :u) THEN
-                                EXECUTE format('CREATE ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :u, :p);
-                              ELSE
-                                EXECUTE format('ALTER ROLE %I WITH LOGIN PASSWORD %L NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT', :u, :p);
-                              END IF;
-                            END
-                            $$;
-                            """
-                        ),
-                        {"u": safe_user, "p": app_password},
+                            f'{verb} ROLE "{safe_user}" WITH LOGIN PASSWORD {quoted_pwd} '
+                            "NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOINHERIT"
+                        )
                     )
                 conn.execute(text(f'GRANT USAGE ON SCHEMA public TO "{safe_user}"'))
                 conn.execute(

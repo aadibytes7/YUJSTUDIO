@@ -1,7 +1,7 @@
 """Publishing, scheduling, calendar, cancellation, and reconciliation endpoints."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse
 
@@ -11,6 +11,14 @@ from app.schemas.api import BulkScheduleIn, PublishNowIn, RescheduleIn, Schedule
 from app.security.auth import AuthService
 
 router = APIRouter(prefix="/api/v1", tags=["publishing"])
+
+
+def _utc_iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc).isoformat()
 
 
 def serialize_job(j: PublishJob) -> dict:
@@ -24,8 +32,8 @@ def serialize_job(j: PublishJob) -> dict:
         "platform": j.platform or "instagram",
         "status": j.status,
         "state": j.status,
-        "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
-        "run_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
+        "scheduled_at": _utc_iso(j.scheduled_at),
+        "run_at": _utc_iso(j.scheduled_at),
         "timezone": j.timezone,
         "ig_container_id": j.ig_container_id,
         "remote_media_id": j.remote_media_id,
@@ -35,8 +43,8 @@ def serialize_job(j: PublishJob) -> dict:
         "retry_count": j.retry_count,
         "error": j.last_error_message,
         "last_error_code": j.last_error_code,
-        "published_at": j.published_at.isoformat() if j.published_at else None,
-        "created_at": j.created_at.isoformat() if j.created_at else None,
+        "published_at": _utc_iso(j.published_at),
+        "created_at": _utc_iso(j.created_at),
     }
 
 
