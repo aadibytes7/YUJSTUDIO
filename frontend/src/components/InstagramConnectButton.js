@@ -97,6 +97,7 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
         <input type="text" class="ig-new-brand-input" data-ig-new-brand placeholder="Or create new brand name..." maxlength="100" />
         <button type="button" class="btn btn-subtle btn-sm" data-ig-create-brand>Create Brand</button>
       </div>
+      <div data-ig-notice hidden style="margin-bottom:12px;"></div>
 
       <div class="ig-accounts-list">
         ${
@@ -115,7 +116,7 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
               <div style="display:flex; gap:8px; align-items:center;">
                 ${
                   brands.length
-                    ? `<select class="btn btn-sm btn-subtle" data-assign-account="${esc(a.id)}" aria-label="Assign brand">
+                    ? `<select class="ig-brand-select" style="min-width:130px; min-height:32px; padding:5px 10px;" data-assign-account="${esc(a.id)}" aria-label="Assign brand">
                         <option value="">Brand...</option>
                         ${brands.map((b) => `<option value="${esc(b.id)}" ${a.brand_id === b.id ? 'selected' : ''}>${esc(b.name)}</option>`).join('')}
                       </select>`
@@ -137,13 +138,23 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
     </div>
   `;
 
+  const showNotice = (message, type = 'error') => {
+    const box = container.querySelector('[data-ig-notice]');
+    if (box) {
+      box.hidden = false;
+      box.className = `notice ${type === 'error' ? 'error' : 'info'}`;
+      box.textContent = message;
+    }
+    window.dispatchEvent(new CustomEvent('yuj:toast', { detail: { message, type } }));
+  };
+
   container.querySelector('[data-ig-connect]')?.addEventListener('click', async () => {
     const brandId = container.querySelector('[data-ig-brand-select]')?.value || null;
     try {
       const res = await startInstagramOAuth({ brandId });
       window.location.assign(res.authorization_url);
     } catch (err) {
-      window.alert(formatMetaError(err));
+      showNotice(formatMetaError(err), 'error');
     }
   });
 
@@ -155,7 +166,7 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
         const res = await startPlatformOAuth(platform, { brandId });
         window.location.assign(res.authorization_url);
       } catch (err) {
-        window.alert(formatMetaError(err));
+        showNotice(formatMetaError(err), 'error');
       }
     });
   });
@@ -168,8 +179,9 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
       await createBrand({ name });
       await mountInstagramOnboarding(container, { onUpdated });
       if (onUpdated) onUpdated();
+      showNotice(`Brand "${name}" created.`, 'info');
     } catch (err) {
-      window.alert(formatMetaError(err));
+      showNotice(formatMetaError(err), 'error');
     }
   });
 
@@ -179,8 +191,9 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
       try {
         await assignAccountToBrand(sel.dataset.assignAccount, sel.value);
         if (onUpdated) onUpdated();
+        showNotice('Brand assignment updated.', 'info');
       } catch (err) {
-        window.alert(formatMetaError(err));
+        showNotice(formatMetaError(err), 'error');
       }
     });
   });
@@ -189,23 +202,33 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
     btn.addEventListener('click', async () => {
       try {
         const res = await refreshInstagramToken(btn.dataset.igRefresh);
-        window.alert(res.refreshed ? 'Instagram token refreshed.' : res.reason || 'Token checked.');
         await mountInstagramOnboarding(container, { onUpdated });
+        showNotice(res.refreshed ? 'Token refreshed.' : res.reason || 'Token checked.', 'info');
       } catch (err) {
-        window.alert(formatMetaError(err));
+        showNotice(formatMetaError(err), 'error');
       }
     });
   });
 
   container.querySelectorAll('[data-ig-disconnect]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      if (!window.confirm('Disconnect this Instagram account and revoke stored tokens?')) return;
+      if (btn.dataset.confirm !== '1') {
+        btn.dataset.confirm = '1';
+        btn.textContent = 'Confirm Disconnect?';
+        setTimeout(() => {
+          if (btn.isConnected && btn.dataset.confirm === '1') {
+            btn.dataset.confirm = '';
+            btn.textContent = 'Disconnect';
+          }
+        }, 5000);
+        return;
+      }
       try {
         await disconnectInstagramAccount(btn.dataset.igDisconnect);
         await mountInstagramOnboarding(container, { onUpdated });
         if (onUpdated) onUpdated();
       } catch (err) {
-        window.alert(formatMetaError(err));
+        showNotice(formatMetaError(err), 'error');
       }
     });
   });

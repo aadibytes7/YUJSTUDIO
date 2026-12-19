@@ -246,7 +246,7 @@ function observeAppView() {
             await syncWorkspaceInsights(30);
             window.location.reload();
           } catch (err) {
-            window.alert(formatMetaError(err));
+            window.dispatchEvent(new CustomEvent('yuj:toast', { detail: { message: formatMetaError(err), type: 'error' } }));
           } finally {
             syncBtn.disabled = false;
           }

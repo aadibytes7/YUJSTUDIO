@@ -99,6 +99,12 @@ const trunc = (v, n = 76) => {
 
 const formatNumber = n => (typeof n === 'number' && Number.isFinite(n)) ? Intl.NumberFormat('en-IN').format(n) : '—';
 
+const getUserTimezone = () => (
+  state?.userTimezone ||
+  (typeof Intl !== 'undefined' && Intl.DateTimeFormat().resolvedOptions().timeZone) ||
+  'Asia/Kolkata'
+);
+
 const parseApiDate = v => {
   if (!v) return null;
   if (v instanceof Date) return v;
@@ -109,10 +115,10 @@ const parseApiDate = v => {
   return new Date(s);
 };
 
-const dateLabel = (v, opts) => v ? parseApiDate(v).toLocaleDateString('en-IN', opts || { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : 'Not set';
+const dateLabel = (v, opts) => v ? parseApiDate(v).toLocaleDateString('en-IN', opts || { day: 'numeric', month: 'short', year: 'numeric', timeZone: getUserTimezone() }) : 'Not set';
 
 const timeLabel = v => v ? parseApiDate(v).toLocaleString('en-IN', {
-  day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata'
+  day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: getUserTimezone()
 }) : 'Unscheduled';
 
 const timeAgo = (v) => {
@@ -6989,24 +6995,18 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'request-changes') {
-      const feedback = typeof window !== 'undefined' && window.prompt ? window.prompt('Describe required revisions for this draft:', 'Please refine copy and verify visual specs.') : 'Changes requested by reviewer';
-      if (feedback === null) return;
-      if (isDemo()) {
-        return mutateDemo(d => {
-          const item = d.content.find(c => c.id === id);
-          if (item) {
-            item.status = 'changes_requested';
-            item.rejection_reason = feedback;
-          }
-        }, 'Revisions requested');
-      }
-      await gatewayFetch(`/api/v1/content/${encodeURIComponent(id)}/request-changes`, {
-        method: 'POST',
-        body: JSON.stringify({ comment: feedback })
-      });
-      closeModal();
-      await refreshAll(true);
-      toast('Revisions requested from author.');
+      openModal('Request Creative Revisions', `
+        <form id="requestChangesForm" data-id="${e(id)}" class="form-stack">
+          <label class="form-label">
+            Revision Feedback
+            <textarea name="comment" rows="3" required>Please refine copy and verify visual specs.</textarea>
+          </label>
+          <div class="form-actions">
+            <button type="button" class="btn btn-subtle" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-primary">Send Feedback</button>
+          </div>
+        </form>
+      `);
       return;
     }
     if (act === 'retry-job') {
@@ -7252,39 +7252,18 @@ async function handleAction(btn) {
     if (act === 'suggest-topics') {
       const campaign = state.campaigns.find(c => c.id === state.selectedCampaign);
       if (!campaign) return toast('Create or select a campaign first', 'error');
-      const topic = typeof window !== 'undefined' && window.prompt
-        ? window.prompt('Enter one broad topic angle for suggestion ideas:', 'Life Education')
-        : 'Life Education';
-      if (!topic || topic.trim().length < 3) return;
-      const form = $('weeklyPlanForm');
-      const brand = form?.querySelector('[name="brand"]')?.value || 'yuj-foundation';
-      const platform = form?.querySelector('[name="platform"]')?.value || 'instagram';
-
-      let topics;
-      if (isDemo()) {
-        topics = [
-          `Introduction to ${topic}`,
-          `Practical daily questions about ${topic}`,
-          `How families can explore ${topic} together`,
-          `Real stories and lessons around ${topic}`,
-          `Everyday exercises for ${topic}`
-        ];
-      } else {
-        const res = await sendJSON('/v1/planning/objective-preview', {
-          campaign_id: campaign.id,
-          brand,
-          platform,
-          seed_topic: topic.trim(),
-          count: 5
-        });
-        topics = res.suggested_topics;
-      }
-      state.plannerTopics = topics.join('\n');
-      if (form) {
-        const ta = form.querySelector('#planTopics');
-        if (ta) ta.value = state.plannerTopics;
-      }
-      toast('Suggested angles added. Edit them before saving plan.');
+      openModal('Suggest Topic Angles', `
+        <form id="suggestTopicsForm" data-id="${e(campaign.id)}" class="form-stack">
+          <label class="form-label">
+            Broad Topic Angle
+            <input type="text" name="topic" value="Life Education" minlength="3" required />
+          </label>
+          <div class="form-actions">
+            <button type="button" class="btn btn-subtle" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-primary">Generate Ideas</button>
+          </div>
+        </form>
+      `);
       return;
     }
     if (act === 'yt-comments') {
@@ -7367,24 +7346,18 @@ async function handleAction(btn) {
     if (act === 'reject') {
       const c = state.content.find(x => x.id === id);
       if (!c || !['draft', 'in_review'].includes(String(c.status).toLowerCase())) return toast('Only draft content can be rejected', 'error');
-      const reason = (typeof window !== 'undefined' && window.prompt) ? window.prompt('Reason for rejecting this draft:', 'Needs revision') : 'Needs revision';
-      if (reason === null) return;
-      if (isDemo()) {
-        return mutateDemo(d => {
-          const item = d.content.find(x => x.id === id);
-          if (item) {
-            item.status = 'rejected';
-            item.rejection_reason = reason;
-          }
-        }, 'Creative rejected');
-      }
-      assertValidResponse(
-        await sendJSON(`/v1/content/${encodeURIComponent(id)}/reject`, { comment: reason }),
-        'Rejection failed: empty server response.'
-      );
-      closeModal();
-      await refreshAll(true);
-      toast('Creative returned to rejected state.');
+      openModal('Reject Creative', `
+        <form id="rejectForm" data-id="${e(id)}" class="form-stack">
+          <label class="form-label">
+            Rejection Reason
+            <textarea name="reason" rows="3" required>Needs revision</textarea>
+          </label>
+          <div class="form-actions">
+            <button type="button" class="btn btn-subtle" data-close-modal>Cancel</button>
+            <button type="submit" class="btn btn-danger">Reject Draft</button>
+          </div>
+        </form>
+      `);
       return;
     }
     if (act === 'campaign-transition') {
@@ -8026,6 +7999,88 @@ async function handleForm(form) {
       return;
     }
 
+    if (form.id === 'requestChangesForm') {
+      const id = form.dataset?.id;
+      const feedback = String(obj.comment || '').trim() || 'Changes requested by reviewer';
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const item = d.content.find(c => c.id === id);
+          if (item) {
+            item.status = 'changes_requested';
+            item.rejection_reason = feedback;
+          }
+        }, 'Revisions requested');
+      }
+      await gatewayFetch(`/api/v1/content/${encodeURIComponent(id)}/request-changes`, {
+        method: 'POST',
+        body: JSON.stringify({ comment: feedback })
+      });
+      state.content = state.content.map(item => item.id === id ? { ...item, status: 'changes_requested', rejection_reason: feedback } : item);
+      closeModal();
+      await refreshAll(true);
+      toast('Revisions requested from author.');
+      return;
+    }
+
+    if (form.id === 'rejectForm') {
+      const id = form.dataset?.id;
+      const reason = String(obj.reason || '').trim() || 'Needs revision';
+      if (isDemo()) {
+        return mutateDemo(d => {
+          const item = d.content.find(x => x.id === id);
+          if (item) {
+            item.status = 'rejected';
+            item.rejection_reason = reason;
+          }
+        }, 'Creative rejected');
+      }
+      assertValidResponse(
+        await sendJSON(`/v1/content/${encodeURIComponent(id)}/reject`, { comment: reason }),
+        'Rejection failed: empty server response.'
+      );
+      state.content = state.content.map(item => item.id === id ? { ...item, status: 'rejected', rejection_reason: reason } : item);
+      closeModal();
+      await refreshAll(true);
+      toast('Creative returned to rejected state.');
+      return;
+    }
+
+    if (form.id === 'suggestTopicsForm') {
+      const campaignId = form.dataset?.id;
+      const topic = String(obj.topic || '').trim();
+      if (topic.length < 3) throw new Error('Enter at least 3 characters for the topic angle.');
+      const planForm = $('weeklyPlanForm');
+      const brand = planForm?.querySelector('[name="brand"]')?.value || 'yuj-foundation';
+      const platform = planForm?.querySelector('[name="platform"]')?.value || 'instagram';
+      let topics;
+      if (isDemo()) {
+        topics = [
+          `Introduction to ${topic}`,
+          `Practical daily questions about ${topic}`,
+          `How families can explore ${topic} together`,
+          `Real stories and lessons around ${topic}`,
+          `Everyday exercises for ${topic}`
+        ];
+      } else {
+        const res = await sendJSON('/v1/planning/objective-preview', {
+          campaign_id: campaignId,
+          brand,
+          platform,
+          seed_topic: topic,
+          count: 5
+        });
+        topics = res.suggested_topics;
+      }
+      state.plannerTopics = topics.join('\n');
+      if (planForm) {
+        const ta = planForm.querySelector('#planTopics');
+        if (ta) ta.value = state.plannerTopics;
+      }
+      closeModal();
+      toast('Suggested angles added. Edit them before saving plan.');
+      return;
+    }
+
     if (form.id === 'uploadForm') {
       const f = fd.get('file');
       if (typeof File !== 'undefined' && f instanceof File) {
@@ -8523,6 +8578,9 @@ if (typeof document !== 'undefined') {
   $('logoutBtn')?.addEventListener('click', logout);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('yuj:refresh', () => refreshAll(true));
+    window.addEventListener('yuj:toast', ev => {
+      if (ev?.detail?.message) toast(ev.detail.message, ev.detail.type === 'error' ? 'error' : 'success');
+    });
   }
 
   boot();
