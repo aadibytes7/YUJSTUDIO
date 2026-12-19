@@ -99,15 +99,25 @@ const trunc = (v, n = 76) => {
 
 const formatNumber = n => (typeof n === 'number' && Number.isFinite(n)) ? Intl.NumberFormat('en-IN').format(n) : '—';
 
-const dateLabel = (v, opts) => v ? new Date(v).toLocaleDateString('en-IN', opts || { day: 'numeric', month: 'short', year: 'numeric' }) : 'Not set';
+const parseApiDate = v => {
+  if (!v) return null;
+  if (v instanceof Date) return v;
+  const s = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(s)) {
+    return new Date(s + 'Z');
+  }
+  return new Date(s);
+};
 
-const timeLabel = v => v ? new Date(v).toLocaleString('en-IN', {
+const dateLabel = (v, opts) => v ? parseApiDate(v).toLocaleDateString('en-IN', opts || { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' }) : 'Not set';
+
+const timeLabel = v => v ? parseApiDate(v).toLocaleString('en-IN', {
   day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata'
 }) : 'Unscheduled';
 
 const timeAgo = (v) => {
   if (!v) return 'Recent';
-  const diff = Math.max(0, Date.now() - new Date(v).getTime());
+  const diff = Math.max(0, Date.now() - parseApiDate(v).getTime());
   const mins = Math.floor(diff / 60000);
   if (mins < 1) return 'Just now';
   if (mins < 60) return `${mins}m ago`;

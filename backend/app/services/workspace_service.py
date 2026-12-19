@@ -861,8 +861,8 @@ class WorkspaceService:
                         "retry_count": j.retry_count,
                         "error_code": j.last_error_code,
                         "error_message": j.last_error_message,
-                        "scheduled_at": j.scheduled_at.isoformat() if j.scheduled_at else None,
-                        "published_at": j.published_at.isoformat() if j.published_at else None,
+                        "scheduled_at": (j.scheduled_at.replace(tzinfo=timezone.utc) if j.scheduled_at.tzinfo is None else j.scheduled_at.astimezone(timezone.utc)).isoformat() if j.scheduled_at else None,
+                        "published_at": (j.published_at.replace(tzinfo=timezone.utc) if j.published_at.tzinfo is None else j.published_at.astimezone(timezone.utc)).isoformat() if j.published_at else None,
                     }
                     for j in jobs
                 ],
