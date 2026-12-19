@@ -412,6 +412,8 @@ async def test_reels_polling_photo_carousel_stories_and_reconciliation(tmp_path:
             nxt = poll_mode["sequence"].pop(0) if poll_mode["sequence"] else "FINISHED"
             if nxt == "ERROR":
                 return httpx.Response(200, json={"status_code": "ERROR", "status": "Invalid codec"})
+            if nxt == "PUBLISHED":
+                return httpx.Response(200, json={"status_code": "PUBLISHED", "media_id": "IG_MEDIA_RECONCILED"})
             return httpx.Response(200, json={"status_code": nxt})
         if req.method == "POST" and req.url.path.endswith("/media_publish"):
             if poll_mode["publish_timeout"]:
@@ -683,6 +685,11 @@ def test_alembic_migration_and_approval_disabled_brand(tmp_path: Path, monkeypat
             json={"name": "Auto Brand", "approval_required": False},
             headers={"X-CSRF-Token": csrf},
         ).json()
+        client.post(
+            f"/api/v1/accounts/{acc.id}/assign-brand",
+            json={"brand_id": brand["id"]},
+            headers={"X-CSRF-Token": csrf},
+        )
         img = client.post(
             "/api/v1/media/upload",
             files={"file": ("a.jpg", _make_jpeg_bytes(640, 640), "image/jpeg")},
