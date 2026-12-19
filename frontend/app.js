@@ -8551,29 +8551,7 @@ if (typeof document !== 'undefined') {
         `;
       }
     }
-    const card = ev.target.closest?.('.kpi-3d-card');
-    if (!card) {
-      document.querySelectorAll?.('.kpi-3d-card')?.forEach?.(c => {
-        if (c.style?.transform) c.style.transform = '';
-      });
-      return;
-    }
-    if (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(hover: none), (prefers-reduced-motion: reduce)').matches) return;
-    if (!card.getBoundingClientRect) return;
-    const rect = card.getBoundingClientRect();
-    const x = ev.clientX - rect.left;
-    const y = ev.clientY - rect.top;
-    const cx = rect.width / 2;
-    const cy = rect.height / 2;
-    const rotX = ((y - cy) / cy) * -3.5;
-    const rotY = ((x - cx) / cx) * 3.5;
-    card.style.transform = `perspective(1000px) rotateX(${rotX.toFixed(2)}deg) rotateY(${rotY.toFixed(2)}deg) translateY(-4px) scale3d(1.015, 1.015, 1.015)`;
   });
-
-  document.addEventListener('mouseleave', ev => {
-    const card = ev.target.closest?.('.kpi-3d-card');
-    if (card && card.style) card.style.transform = '';
-  }, true);
 
   $('logoutBtn')?.addEventListener('click', logout);
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
