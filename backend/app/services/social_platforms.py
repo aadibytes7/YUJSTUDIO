@@ -623,6 +623,8 @@ class MultiPlatformPublishingService:
         media_urls: list[str],
         caption: str,
         alt_text: str | None = None,
+        youtube_tags: list[str] | None = None,
+        thumbnail_url: str | None = None,
     ) -> dict[str, Any]:
         p = platform.lower()
         ct = content_type.lower()
@@ -641,7 +643,14 @@ class MultiPlatformPublishingService:
                         raise MultiPlatformError("MISSING_SCOPE", "LinkedIn author publishing permission is missing")
                     return await publish_linkedin(client, author, access_token, ct, media_urls, caption, alt_text)
                 if p == "youtube":
-                    return await publish_youtube(client, access_token, media_urls, caption)
+                    return await publish_youtube(
+                        client,
+                        access_token,
+                        media_urls,
+                        caption,
+                        tags=youtube_tags,
+                        thumbnail_url=thumbnail_url,
+                    )
         except NativePublishError as exc:
             raise MultiPlatformError(exc.code, exc.message, uncertain=exc.uncertain) from exc
         except httpx.RequestError as exc:

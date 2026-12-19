@@ -27,6 +27,7 @@ from PIL import Image
 from app.config.settings import Config
 from app.main import create_app
 from app.models.entities import InstagramAccount
+from app.repositories.base import resolve_owned_brand_id
 from app.security.crypto import TokenCipher, b64
 
 
@@ -374,8 +375,10 @@ def test_media_signed_upload_validation_and_limits(tmp_path: Path):
 # ---------------------------------------------------------------------------
 def _seed_connected_account(app, user_id: str, account_type: str = "Business") -> InstagramAccount:
     with app.state.db.session(user_id) as db:
+        default_brand_id = resolve_owned_brand_id(db, user_id, None)
         acc = InstagramAccount(
             user_id=user_id,
+            brand_id=default_brand_id,
             ig_user_id="17841499999",
             username="yuj_brand",
             display_name="YUJ Brand",
