@@ -18,6 +18,7 @@ from app.security.uploads import (
     ALLOWED_VIDEO_TYPES,
     MediaValidationError,
     generate_object_key,
+    inspect_video_with_ffprobe,
     sanitize_storage_filename,
     sign_local_media_url,
     validate_media_bytes,
@@ -180,6 +181,12 @@ class MediaStorageService:
         else:
             dest = sanitize_storage_filename(stored_filename, self.local_uploads_dir)
             dest.write_bytes(data)
+            if meta.get("media_kind") == "video":
+                probe = inspect_video_with_ffprobe(dest)
+                if probe.get("ffprobe_available") and not probe.get("error"):
+                    meta["width"] = meta.get("width") or probe.get("width")
+                    meta["height"] = meta.get("height") or probe.get("height")
+                    meta["duration_seconds"] = probe.get("duration_seconds")
             exp, sig = sign_local_media_url(
                 self.config.effective_session_secret,
                 stored_filename,
@@ -204,6 +211,7 @@ class MediaStorageService:
                 size_bytes=meta["size_bytes"],
                 width=meta.get("width"),
                 height=meta.get("height"),
+                duration_seconds=meta.get("duration_seconds"),
                 sha256=meta["sha256"],
                 status="ready",
                 public_url=public_url,
@@ -296,6 +304,12 @@ class MediaStorageService:
             content_len = meta["size_bytes"]
             width = width or meta.get("width")
             height = height or meta.get("height")
+            if meta.get("media_kind") == "video":
+                probe = inspect_video_with_ffprobe(dest)
+                if probe.get("ffprobe_available") and not probe.get("error"):
+                    width = width or probe.get("width")
+                    height = height or probe.get("height")
+                    duration_seconds = duration_seconds or probe.get("duration_seconds")
             exp, sig = sign_local_media_url(
                 self.config.effective_session_secret,
                 stored_filename,
