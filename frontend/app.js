@@ -7305,8 +7305,12 @@ async function handleAction(btn) {
         await sendJSON(`/v1/content/${encodeURIComponent(id)}/approve`, { approver: state.user }),
         'Approval failed: empty server response.'
       );
-      if (res.status && String(res.status).toLowerCase() !== 'approved') {
-        throw new ApiError('INVALID_RESPONSE', `Unexpected approval status: ${res.status}`);
+      const effectiveStatus = String(res.content?.status || res.status || '').toLowerCase();
+      if (effectiveStatus && !['approved', 'success'].includes(effectiveStatus)) {
+        throw new ApiError('INVALID_RESPONSE', `Unexpected approval status: ${res.content?.status || res.status}`);
+      }
+      if (res.content) {
+        state.content = state.content.map(item => item.id === id ? { ...item, ...res.content, status: 'approved' } : item);
       }
       closeModal();
       await refreshAll(true);
