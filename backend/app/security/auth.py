@@ -264,7 +264,7 @@ class AuthService:
         """Creates or synchronizes the single-operator default admin if YUJ_CONSOLE_PASSWORD is set."""
         if not self.config.console_password:
             return None
-        with self.db.session() as db:
+        with self.db.session(system_worker=True) as db:
             user = db.query(User).filter(User.email == "admin@yuj.local").first()
             if not user:
                 user = User(
@@ -299,7 +299,7 @@ class AuthService:
             raise HTTPException(400, "Password must be at least 12 characters")
         if role not in ROLE_LEVELS:
             raise HTTPException(400, "Invalid role")
-        with self.db.session() as db:
+        with self.db.session(system_worker=True) as db:
             existing = db.query(User).filter(User.email == clean_email).first()
             if existing:
                 raise HTTPException(409, "An account with this email already exists")
@@ -340,7 +340,7 @@ class AuthService:
         csrf_token = self.derive_csrf(raw_token)
         expires_at = datetime.now(timezone.utc) + timedelta(seconds=SESSION_SECONDS)
 
-        with self.db.session() as db:
+        with self.db.session(system_worker=True) as db:
             member = self._ensure_default_workspace(db, user)
             allowed: tuple[str, ...] = ()
             if member.brand_access_mode == "restricted":

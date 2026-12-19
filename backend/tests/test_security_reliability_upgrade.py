@@ -26,6 +26,7 @@ from app.config.settings import Config
 from app.db.session import DatabaseManager
 from app.main import create_app
 from app.models.entities import Brand, InstagramAccount, PublishJob, WorkerHeartbeat, Workspace
+from app.repositories.base import resolve_owned_brand_id
 from app.workers.tasks import WorkerSettings, emit_worker_heartbeat, recover_stale_jobs_task, run_due_publish_jobs, shutdown
 
 
@@ -604,9 +605,11 @@ async def test_real_redis_rate_limiter_and_arq_enqueue(tmp_path: Path):
         csrf, me = _reg(client, "redis_int@yuj.test")
         hdr = {"X-CSRF-Token": csrf, "Origin": "http://testserver"}
         with app.state.db.session(me["user_id"], workspace_id=me["workspace_id"]) as db:
+            default_brand_id = resolve_owned_brand_id(db, me["user_id"], None, workspace_id=me["workspace_id"])
             acc = InstagramAccount(
                 user_id=me["user_id"],
                 workspace_id=me["workspace_id"],
+                brand_id=default_brand_id,
                 ig_user_id="17841400999",
                 username="redis_ig",
                 account_type="Business",

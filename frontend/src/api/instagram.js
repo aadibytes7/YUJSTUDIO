@@ -10,6 +10,15 @@ export async function startInstagramOAuth({ brandId = null, includeCommentsScope
   });
 }
 
+export async function startPlatformOAuth(platform, { brandId = null } = {}) {
+  const p = String(platform || 'instagram').toLowerCase();
+  if (p === 'instagram') return startInstagramOAuth({ brandId });
+  return apiFetch(`/api/v1/social/${encodeURIComponent(p)}/oauth/start`, {
+    method: 'POST',
+    body: JSON.stringify({ brand_id: brandId }),
+  });
+}
+
 export async function listAccounts() {
   return apiFetch('/api/v1/accounts');
 }

@@ -562,6 +562,15 @@ class SchedulingService:
                         user_id=user_id, asset_id=aid, base_url=base_url, workspace_id=wks_id
                     )
                     media_urls.append(url)
+                yt_tags = None
+                thumb_url = None
+                if plat == "youtube":
+                    raw_tags = (item.intelligence_meta_json or {}).get("youtube_tags") or item.hashtags or []
+                    yt_tags = [str(t).lstrip("#").strip() for t in raw_tags if str(t).strip()][:15] or None
+                    if item.cover_asset_id:
+                        _, thumb_url = self.storage.get_meta_fetchable_url(
+                            user_id=user_id, asset_id=item.cover_asset_id, base_url=base_url, workspace_id=wks_id
+                        )
                 mp_out = await self.social_publisher.publish(
                     platform=plat,
                     account=account,
@@ -570,6 +579,8 @@ class SchedulingService:
                     media_urls=media_urls,
                     caption=caption,
                     alt_text=alt_text,
+                    youtube_tags=yt_tags,
+                    thumbnail_url=thumb_url,
                 )
                 receipt_data = mp_out.get("receipt") or {"platform": plat, "remote_id": mp_out["remote_media_id"]}
                 result = PublishResult(

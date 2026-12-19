@@ -6132,7 +6132,7 @@ function jobModal(id) {
         </div>
         ${j.remote_post_id ? `<span class="tag good">${icon('check')} Verified Receipt</span>` : (j.error ? `<span class="tag bad">Failed</span>` : '')}
       </div>
-      ${j.permalink ? `<div style="font-size:12.5px;"><a href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">View Live Post ↗</a></div>` : ''}
+      ${j.permalink ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12.5px;"><a href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">View Live Post ↗</a>${String(j.platform || '').toLowerCase() === 'youtube' && j.remote_post_id && j.account_id ? `<button class="btn btn-sm btn-subtle" type="button" data-act="yt-comments" data-account="${e(j.account_id)}" data-video="${e(j.remote_post_id)}">YouTube Comments &amp; Stats</button>` : ''}</div>` : ''}
 
       ${j.error ? `
         <div class="notice error" style="margin-top:12px; background:rgba(239, 68, 68, 0.14); border:1px solid rgba(239, 68, 68, 0.4); color:#fca5a5; padding:12px 14px; border-radius:var(--radius-md); font-size:13px; line-height:1.5;">
@@ -7285,6 +7285,53 @@ async function handleAction(btn) {
         if (ta) ta.value = state.plannerTopics;
       }
       toast('Suggested angles added. Edit them before saving plan.');
+      return;
+    }
+    if (act === 'yt-comments') {
+      const accountId = el.dataset.account;
+      const videoId = el.dataset.video;
+      if (!accountId || !videoId) return;
+      const [commentsRes, analyticsRes] = await Promise.allSettled([
+        gatewayFetch(`/api/v1/insights/youtube/${encodeURIComponent(accountId)}/${encodeURIComponent(videoId)}/comments`),
+        gatewayFetch(`/api/v1/insights/youtube/${encodeURIComponent(accountId)}/${encodeURIComponent(videoId)}/analytics`),
+      ]);
+      const items = commentsRes.status === 'fulfilled' ? (commentsRes.value?.items || []) : [];
+      const stats = analyticsRes.status === 'fulfilled' ? (analyticsRes.value || {}) : {};
+      const statsRow = `
+        <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(110px,1fr)); gap:8px; margin-bottom:14px;">
+          <div class="stat-card"><span class="muted">Views</span><strong>${e(stats.views ?? '—')}</strong></div>
+          <div class="stat-card"><span class="muted">Shares</span><strong>${e(stats.shares ?? '—')}</strong></div>
+          <div class="stat-card"><span class="muted">Subs Gained</span><strong>${e(stats.subscribersGained ?? '—')}</strong></div>
+          <div class="stat-card"><span class="muted">Avg View %</span><strong>${stats.averageViewPercentage != null ? e(Number(stats.averageViewPercentage).toFixed(1) + '%') : '—'}</strong></div>
+        </div>
+      `;
+      const commentsHtml = items.length
+        ? items.map(c => `
+            <div style="padding:10px; border:1px solid var(--border-subtle); border-radius:var(--radius-md); margin-bottom:8px;">
+              <div style="display:flex; justify-content:space-between; gap:8px; font-size:12.5px;">
+                <strong>${e(c.author || 'Viewer')}</strong>
+                ${c.my_reply ? '<span class="tag good">Replied</span>' : `<span class="tag">${e(c.replies || 0)} replies</span>`}
+              </div>
+              <p style="margin:6px 0 8px; font-size:13px;">${e(c.text)}</p>
+              <div style="display:flex; gap:8px;">
+                <input type="text" class="ig-new-brand-input" style="flex:1; min-width:0;" placeholder="Write a reply..." data-yt-reply-input="${e(c.id)}" />
+                <button type="button" class="btn btn-sm btn-primary" data-act="yt-reply" data-account="${e(accountId)}" data-parent="${e(c.id)}">Reply</button>
+              </div>
+            </div>
+          `).join('')
+        : '<p class="muted">No comments found on this video yet.</p>';
+      openModal('YouTube Comments & Analytics', `${statsRow}${commentsHtml}`);
+      return;
+    }
+    if (act === 'yt-reply') {
+      const accountId = el.dataset.account;
+      const parentId = el.dataset.parent;
+      const input = document.querySelector(`[data-yt-reply-input="${CSS.escape(parentId)}"]`);
+      const text = input?.value?.trim();
+      if (!text) return toast('Enter a reply first', 'error');
+      await sendJSON(`/v1/insights/youtube/${encodeURIComponent(accountId)}/comments/${encodeURIComponent(parentId)}/reply`, { text });
+      if (input) input.value = '';
+      toast('YouTube reply posted.');
       return;
     }
     if (act === 'approve') {

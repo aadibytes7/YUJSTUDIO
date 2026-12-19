@@ -29,4 +29,4 @@ def aggregate_status(statuses: list[str]) -> str:
 
 
 def brands_match(content_brand: str | None, account_brand: str | None) -> bool:
-    return bool(content_brand and account_brand and content_brand == account_brand)
+    return content_brand == account_brand

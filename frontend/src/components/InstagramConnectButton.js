@@ -6,6 +6,7 @@ import {
   listBrands,
   refreshInstagramToken,
   startInstagramOAuth,
+  startPlatformOAuth,
 } from '../api/instagram.js';
 import { formatMetaError } from '../utils/errors.js';
 
@@ -68,13 +69,24 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
       ${callbackBanner}
       <div class="ig-onboarding-header">
         <div>
-          <div class="eyebrow">OFFICIAL INSTAGRAM LOGIN</div>
-          <h3>Connect Professional Instagram Account</h3>
-          <p class="muted">One-click OAuth onboarding for Instagram Business and Creator accounts. No passwords or Facebook Page required.</p>
+          <div class="eyebrow">OFFICIAL OAUTH CHANNELS</div>
+          <h3>Connect Social Channels</h3>
+          <p class="muted">One-click OAuth onboarding for Instagram, YouTube, Facebook Pages, and LinkedIn. No passwords stored.</p>
         </div>
-        <button type="button" class="btn btn-primary ig-connect-cta" data-ig-connect>
-          CONTINUE WITH INSTAGRAM
-        </button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+          <button type="button" class="btn btn-primary ig-connect-cta" data-ig-connect>
+            CONTINUE WITH INSTAGRAM
+          </button>
+          <button type="button" class="btn btn-subtle btn-sm" data-social-connect="youtube">
+            Connect YouTube
+          </button>
+          <button type="button" class="btn btn-subtle btn-sm" data-social-connect="facebook">
+            Connect Facebook
+          </button>
+          <button type="button" class="btn btn-subtle btn-sm" data-social-connect="linkedin">
+            Connect LinkedIn
+          </button>
+        </div>
       </div>
 
       <div class="ig-brand-row">
@@ -95,6 +107,7 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
             <div class="setting-row ig-account-row">
               <div>
                 <strong>@${esc(a.username)}</strong>
+                <span class="tag">${esc((a.platform || 'instagram').toUpperCase())}</span>
                 <span class="tag ${a.eligible && a.status === 'connected' ? 'good' : 'warn'}">${esc(a.account_type)} · ${esc(a.status)}</span>
                 <div class="muted" style="font-size:12px;">Scopes: ${esc((a.scopes || []).join(', ') || 'none')}</div>
                 ${a.status === 'unsupported_personal' ? renderPersonalAccountNotice(a.username) : ''}
@@ -132,6 +145,19 @@ export async function mountInstagramOnboarding(container, { onUpdated } = {}) {
     } catch (err) {
       window.alert(formatMetaError(err));
     }
+  });
+
+  container.querySelectorAll('[data-social-connect]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const platform = btn.dataset.socialConnect;
+      const brandId = container.querySelector('[data-ig-brand-select]')?.value || null;
+      try {
+        const res = await startPlatformOAuth(platform, { brandId });
+        window.location.assign(res.authorization_url);
+      } catch (err) {
+        window.alert(formatMetaError(err));
+      }
+    });
   });
 
   container.querySelector('[data-ig-create-brand]')?.addEventListener('click', async () => {
