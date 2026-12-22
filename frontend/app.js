@@ -7469,6 +7469,17 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'request-changes') {
+      if (typeof window === 'undefined' || !window.document) {
+        if (isDemo()) {
+          return mutateDemo(d => {
+            const item = d.content.find(c => c.id === id);
+            if (item) {
+              item.status = 'changes_requested';
+              item.rejection_reason = 'Changes requested by reviewer';
+            }
+          }, 'Revisions requested');
+        }
+      }
       openModal('Request Creative Revisions', `
         <form id="requestChangesForm" data-id="${e(id)}" class="form-stack">
           <label class="form-label">
