@@ -912,3 +912,124 @@ class FieldLeadCapture(Base):
     consent_text: Mapped[str] = mapped_column(String(300), nullable=False, default="User consented to YUJ outreach")
     event_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class CRMRecord(Base):
+    """Step 9: Unified CRM for B2C consumers, B2B partners, and Startup/Founder/Mentor accounts."""
+
+    __tablename__ = "crm_records"
+    __table_args__ = (
+        Index("ix_crm_records_workspace_type", "workspace_id", "account_type"),
+        Index("ix_crm_records_user_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("crm"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="b2c")  # b2c|b2b|startup_mentor
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    phone_or_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    persona_id: Mapped[Optional[str]] = mapped_column(ForeignKey("personas.id", ondelete="SET NULL"), nullable=True)
+    offer_id: Mapped[Optional[str]] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"), nullable=True)
+    attribution_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    stage: Mapped[str] = mapped_column(String(48), nullable=False, default="lead")
+    lead_score: Mapped[int] = mapped_column(Integer, nullable=False, default=50)
+    consent_granted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    location_city: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    location_pincode: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    mentor_skills_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    matched_mentor_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class FieldTask(Base):
+    """Step 9: Field team task lifecycle with overdue escalation."""
+
+    __tablename__ = "field_tasks"
+    __table_args__ = (
+        Index("ix_field_tasks_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ftk"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    crm_record_id: Mapped[Optional[str]] = mapped_column(ForeignKey("crm_records.id", ondelete="SET NULL"), nullable=True)
+    assigned_to: Mapped[str] = mapped_column(String(120), nullable=False, default="field-team")
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    notes: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="created")
+    due_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    escalated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    outcome: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class SalesProHandoff(Base):
+    """Step 10: B2B lead/account handoff to Sales Pro using the Appendix export schema."""
+
+    __tablename__ = "sales_pro_handoffs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_sales_pro_user_idem"),
+        Index("ix_sales_pro_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("sph"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    crm_record_id: Mapped[str] = mapped_column(ForeignKey("crm_records.id", ondelete="CASCADE"), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    delivery_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="realtime")
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="sent")
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    sent_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class LifecycleEntity(Base):
+    """Step 11: Generic 3-template lifecycle engine (gurukul_batch, startup_venture, product_stock)."""
+
+    __tablename__ = "lifecycle_entities"
+    __table_args__ = (
+        Index("ix_lifecycle_workspace_tpl", "workspace_id", "template_type"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("lce"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    offer_id: Mapped[Optional[str]] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"), nullable=True)
+    template_type: Mapped[str] = mapped_column(String(32), nullable=False)  # gurukul_batch|startup_venture|product_stock
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    stage: Mapped[str] = mapped_column(String(48), nullable=False, default="draft")
+    capacity_limit: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    current_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    low_threshold: Mapped[int] = mapped_column(Integer, nullable=False, default=5)
+    ads_paused: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    milestones_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class D2COrder(Base):
+    """Step 10: Self-serve D2C order with idempotent payment and stock deduction."""
+
+    __tablename__ = "d2c_orders"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_d2c_orders_user_idem"),
+        Index("ix_d2c_orders_workspace_status", "workspace_id", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ord"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    crm_record_id: Mapped[Optional[str]] = mapped_column(ForeignKey("crm_records.id", ondelete="SET NULL"), nullable=True)
+    lifecycle_entity_id: Mapped[Optional[str]] = mapped_column(ForeignKey("lifecycle_entities.id", ondelete="SET NULL"), nullable=True)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    amount_inr: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="paid")
+    stock_deducted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
