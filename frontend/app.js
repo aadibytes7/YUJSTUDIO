@@ -253,6 +253,10 @@ const state = {
   phase3Chats: [],
   phase3Budget: null,
   phase3Dashboard: null,
+  phase3RoleView: 'marketing',
+  phase3AbResult: null,
+  ecosystemDlq: [],
+  ecosystemCircuits: [],
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -987,34 +991,46 @@ function openSignInModal() {
   if (typeof document === 'undefined' || typeof openModal !== 'function') return;
   if ($('modalOverlay')?.classList.contains('open') && $('signInModalForm')) return;
   openModal('Sign In to YUJ Studio', `
-    <form id="signInModalForm" class="form-stack">
-      <div class="notice info" style="margin-bottom:8px;">
-        ${icon('shield')} Live mode requires an authenticated workspace session.
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:18px; align-items:start;">
+      <div style="padding:16px; border:1px solid var(--border-subtle); border-radius:12px; background:var(--bg-surface-elevated);">
+        <div class="eyebrow" style="margin-bottom:6px;">YUJ ECOSYSTEM OS</div>
+        <h3 style="margin:0 0 8px; font-size:17px;">Physical + Digital Marketing &amp; Operations</h3>
+        <p class="muted" style="font-size:12.5px; line-height:1.55; margin:0 0 12px;">Unified workspace for Instagram, YouTube, Facebook, LinkedIn, Field Capture, CRM, Gurukul, and Startup Studio.</p>
+        <div style="display:grid; gap:8px; font-size:12.5px;">
+          <div class="setting-row" style="padding:8px 10px;"><span>Human-Gated Approvals &amp; Scheduling</span><span class="tag good">Active</span></div>
+          <div class="setting-row" style="padding:8px 10px;"><span>Step 6 Event Bus &amp; DLQ Replay</span><span class="tag good">Active</span></div>
+          <div class="setting-row" style="padding:8px 10px;"><span>Role-Based Dashboards &amp; Guardrails</span><span class="tag good">Active</span></div>
+        </div>
       </div>
-      <label class="form-label" for="signInModeSelect">
-        Sign-In Method
-        <select id="signInModeSelect" name="auth_mode">
-          <option value="operator">Operator Key</option>
-          <option value="email">Email &amp; Password</option>
-          <option value="register">Create Workspace Account</option>
-        </select>
-      </label>
-      <label class="form-label" for="signInFullName">
-        Full Name (for registration)
-        <input id="signInFullName" name="full_name" type="text" placeholder="Your name" />
-      </label>
-      <label class="form-label" for="signInEmail">
-        Email Address (for Email / Register)
-        <input id="signInEmail" name="email" type="email" placeholder="you@brand.com" autocomplete="email" />
-      </label>
-      <label class="form-label" for="signInPassword">
-        Password / Operator Key
-        <input id="signInPassword" name="password" type="password" required placeholder="••••••••••••" autocomplete="current-password" />
-      </label>
-      <div class="form-actions">
-        <button type="submit" class="btn btn-primary btn-full">Sign In</button>
-      </div>
-    </form>
+      <form id="signInModalForm" class="form-stack">
+        <div class="notice info" style="margin-bottom:8px;">
+          ${icon('shield')} Live mode requires an authenticated workspace session.
+        </div>
+        <label class="form-label" for="signInModeSelect">
+          Sign-In Method
+          <select id="signInModeSelect" name="auth_mode">
+            <option value="operator">Operator Key</option>
+            <option value="email">Email &amp; Password</option>
+            <option value="register">Create Workspace Account</option>
+          </select>
+        </label>
+        <label class="form-label" for="signInFullName">
+          Full Name (for registration)
+          <input id="signInFullName" name="full_name" type="text" placeholder="Your name" />
+        </label>
+        <label class="form-label" for="signInEmail">
+          Email Address (for Email / Register)
+          <input id="signInEmail" name="email" type="email" placeholder="you@brand.com" autocomplete="email" />
+        </label>
+        <label class="form-label" for="signInPassword">
+          Password / Operator Key
+          <input id="signInPassword" name="password" type="password" required placeholder="••••••••••••" autocomplete="current-password" />
+        </label>
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary btn-full">Sign In</button>
+        </div>
+      </form>
+    </div>
   `);
 }
 
@@ -1357,6 +1373,8 @@ async function refreshAll(quiet = false) {
             p3ChatsRes,
             p3BudgetRes,
             p3DashRes,
+            ecoDlqRes,
+            ecoCircuitsRes,
           ] = await Promise.allSettled([
             optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
             optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
@@ -1381,6 +1399,8 @@ async function refreshAll(quiet = false) {
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/chatbot/conversations'), [], 'phase3/chatbot') : Promise.resolve([]),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/cost-budget'), null, 'phase3/cost-budget') : Promise.resolve(null),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/dashboards/marketing'), null, 'phase3/dashboards') : Promise.resolve(null),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/dlq'), [], 'ecosystem/dlq') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/circuit-breakers'), { circuits: [] }, 'ecosystem/circuit-breakers') : Promise.resolve({ circuits: [] }),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
@@ -1423,6 +1443,8 @@ async function refreshAll(quiet = false) {
           if (p3ChatsRes.status === 'fulfilled' && Array.isArray(p3ChatsRes.value)) state.phase3Chats = p3ChatsRes.value;
           if (p3BudgetRes.status === 'fulfilled' && p3BudgetRes.value) state.phase3Budget = p3BudgetRes.value;
           if (p3DashRes.status === 'fulfilled' && p3DashRes.value) state.phase3Dashboard = p3DashRes.value;
+          if (ecoDlqRes.status === 'fulfilled' && Array.isArray(ecoDlqRes.value)) state.ecosystemDlq = ecoDlqRes.value;
+          if (ecoCircuitsRes.status === 'fulfilled' && Array.isArray(ecoCircuitsRes.value?.circuits)) state.ecosystemCircuits = ecoCircuitsRes.value.circuits;
           await resolveMedia();
           state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
           render();
@@ -5388,14 +5410,22 @@ function renderEcosystem() {
           <h3>9. Step 13 &amp; Guardrails: Role Dashboards &amp; Cost Budget</h3>
           ${state.phase3Budget ? `<span class="tag ${state.phase3Budget.hard_limit_fallback_active ? 'warn' : 'good'}">${e(state.phase3Budget.active_model)}</span>` : ''}
         </div>
-        ${state.phase3Dashboard ? `
-          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; margin-bottom:12px;">
-            <div class="stat-card"><span class="muted">QR Attributed</span><strong>${e(state.phase3Dashboard.marketing?.offline_qr_attributed_leads ?? 0)}</strong></div>
-            <div class="stat-card"><span class="muted">D2C Revenue</span><strong>₹${e(state.phase3Dashboard.sales?.d2c_revenue_inr ?? 0)}</strong></div>
-            <div class="stat-card"><span class="muted">Sales Pro Sent</span><strong>${e(state.phase3Dashboard.sales?.sales_pro_handoffs_sent ?? 0)}</strong></div>
-            <div class="stat-card"><span class="muted">Tasks Escalated</span><strong>${e(state.phase3Dashboard.field_team?.tasks_escalated ?? 0)}</strong></div>
-          </div>
-        ` : ''}
+        <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+          ${['marketing', 'sales', 'gurukul_ops', 'startup_studio', 'field_team'].map(rv => `
+            <button type="button" class="btn btn-sm ${state.phase3RoleView === rv ? 'btn-primary' : 'btn-subtle'}" data-act="p3-role-tab" data-role="${rv}">${e(rv.replace('_', ' '))}</button>
+          `).join('')}
+        </div>
+        ${state.phase3Dashboard ? (() => {
+          const rv = state.phase3RoleView || 'marketing';
+          const block = state.phase3Dashboard[rv] || {};
+          return `
+            <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(130px,1fr)); gap:8px; margin-bottom:12px;">
+              ${Object.entries(block).map(([k, v]) => `
+                <div class="stat-card"><span class="muted">${e(k.replaceAll('_', ' '))}</span><strong>${e(v)}</strong></div>
+              `).join('')}
+            </div>
+          `;
+        })() : ''}
         ${state.phase3Budget ? `
           <div class="setting-row">
             <div>
@@ -5405,6 +5435,63 @@ function renderEcosystem() {
             <span class="tag ${state.phase3Budget.soft_alert_triggered ? 'warn' : 'good'}">${state.phase3Budget.hard_limit_fallback_active ? 'Fallback Active' : (state.phase3Budget.soft_alert_triggered ? '80%+ Alert' : 'Healthy')}</span>
           </div>
         ` : ''}
+      </section>
+    </div>
+
+    <div class="grid-2" style="gap:16px; margin-top:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>10. Step 9: Field Tasks &amp; Overdue Escalation</h3>
+          <button type="button" class="btn btn-sm btn-subtle" data-act="p2-escalate-tasks">Escalate Overdue</button>
+        </div>
+        <form id="p2FieldTaskForm" class="form-stack" style="margin-bottom:12px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="title" placeholder="Task title (e.g. Visit Jaipur Dealer)" required />
+            <input type="text" name="assigned_to" value="field-team" placeholder="Assigned To" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Assign Field Task</button>
+        </form>
+        <div class="stack-list">
+          ${(state.phase2Tasks || []).length ? state.phase2Tasks.slice(0, 6).map(t => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(t.title)}</strong>
+                <div class="muted" style="font-size:12px;">${e(t.assigned_to)} · status: ${e(t.status)}</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span class="tag ${t.status === 'escalated' ? 'bad' : (t.status === 'completed' ? 'good' : '')}">${e(t.status)}</span>
+                ${t.status !== 'completed' ? `<button type="button" class="btn btn-sm btn-subtle" data-act="p2-complete-task" data-id="${e(t.id)}">Complete</button>` : ''}
+              </div>
+            </div>
+          `).join('') : '<p class="muted">No field tasks yet.</p>'}
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>11. Step 10 &amp; 12: D2C Orders &amp; A/B Significance</h3>
+        </div>
+        <form id="p2D2cOrderForm" class="form-stack" style="margin-bottom:14px;">
+          <div style="display:grid; grid-template-columns:1fr 90px 100px; gap:8px;">
+            <select name="lifecycle_entity_id">
+              <option value="">Select Product Stock (Optional)</option>
+              ${(state.phase2Lifecycle || []).filter(l => l.template_type === 'product_stock').map(l => `<option value="${e(l.id)}">${e(l.name)} (${e(l.current_count)} left)</option>`).join('')}
+            </select>
+            <input type="number" name="quantity" value="1" min="1" placeholder="Qty" />
+            <input type="number" name="amount_inr" value="499" min="0" placeholder="₹ INR" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Record D2C Order</button>
+        </form>
+        <form id="p3AbForm" class="form-stack" style="border-top:1px solid var(--border-subtle); padding-top:12px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="number" name="variant_a_views" value="1000" min="1" placeholder="A Views" />
+            <input type="number" name="variant_a_conversions" value="120" min="0" placeholder="A Conv" />
+            <input type="number" name="variant_b_views" value="1000" min="1" placeholder="B Views" />
+            <input type="number" name="variant_b_conversions" value="65" min="0" placeholder="B Conv" />
+          </div>
+          <button type="submit" class="btn btn-subtle btn-sm">Calculate A/B Significance</button>
+          ${state.phase3AbResult ? `<div class="notice info" style="margin-top:8px;">Winner: <strong>${e(state.phase3AbResult.winner)}</strong> · p-value: <code>${e(state.phase3AbResult.p_value)}</code> (${state.phase3AbResult.is_significant ? 'Statistically Significant' : 'Not Significant'})</div>` : ''}
+        </form>
       </section>
     </div>
   `;
@@ -5512,6 +5599,39 @@ function renderOperations() {
         </div>
       </section>
     </div>
+
+    <section class="panel panel-pad" style="margin-top:24px;">
+      <div class="panel-head">
+        <div>
+          <h2>Circuit Breakers &amp; Dead Letter Queue (DLQ)</h2>
+          <p>Engineering Standard #3: Upstream failure isolation and manual DLQ event replay</p>
+        </div>
+        <span class="tag">${(state.ecosystemDlq || []).length} DLQ events</span>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1.5fr; gap:16px;">
+        <div>
+          <h3 style="font-size:13px; color:var(--text-muted); text-transform:uppercase; margin:0 0 8px;">Circuit States</h3>
+          ${(state.ecosystemCircuits || []).length ? state.ecosystemCircuits.map(c => `
+            <div class="setting-row">
+              <strong>${e(c.target)}</strong>
+              <span class="tag ${c.state === 'open' ? 'bad' : 'good'}">${e(c.state)} (${e(c.failures)} fails)</span>
+            </div>
+          `).join('') : '<div class="muted">All circuits healthy (closed).</div>'}
+        </div>
+        <div>
+          <h3 style="font-size:13px; color:var(--text-muted); text-transform:uppercase; margin:0 0 8px;">Dead Letter Events</h3>
+          ${(state.ecosystemDlq || []).length ? state.ecosystemDlq.map(ev => `
+            <div class="setting-row">
+              <div>
+                <strong><code>${e(ev.event_type)}</code> (${e(ev.source_domain)})</strong>
+                <div class="muted" style="font-size:12px;">${e(ev.last_error || 'Failed dispatch')}</div>
+              </div>
+              <button type="button" class="btn btn-sm btn-subtle" data-act="eco-dlq-replay" data-id="${e(ev.id)}">Replay</button>
+            </div>
+          `).join('') : '<div class="muted">Dead Letter Queue is empty.</div>'}
+        </div>
+      </div>
+    </section>
 
     ${(() => {
       const ad = state.auditData || {};
@@ -7349,6 +7469,17 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'request-changes') {
+      if (typeof window === 'undefined' || !window.document) {
+        if (isDemo()) {
+          return mutateDemo(d => {
+            const item = d.content.find(c => c.id === id);
+            if (item) {
+              item.status = 'changes_requested';
+              item.rejection_reason = 'Changes requested by reviewer';
+            }
+          }, 'Revisions requested');
+        }
+      }
       openModal('Request Creative Revisions', `
         <form id="requestChangesForm" data-id="${e(id)}" class="form-stack">
           <label class="form-label">
@@ -7644,6 +7775,36 @@ async function handleAction(btn) {
       state.phase2Handoffs = [h, ...(state.phase2Handoffs || [])];
       render();
       toast('Lead handed off to Sales Pro (Appendix schema).');
+      return;
+    }
+    if (act === 'p3-role-tab') {
+      const role = el.dataset.role || 'marketing';
+      state.phase3RoleView = role;
+      if (!isDemo()) {
+        state.phase3Dashboard = await gatewayFetch(`/api/v1/phase3/dashboards/${encodeURIComponent(role)}`);
+      }
+      render();
+      return;
+    }
+    if (act === 'p2-escalate-tasks') {
+      const res = await gatewayFetch('/api/v1/operations-os/field-tasks/escalate-overdue', { method: 'POST', body: '{}' });
+      await refreshAll(true);
+      toast(`Escalated ${res.escalated_count || 0} overdue field task(s).`);
+      return;
+    }
+    if (act === 'p2-complete-task') {
+      await gatewayFetch(`/api/v1/operations-os/field-tasks/${encodeURIComponent(id)}/transition`, {
+        method: 'POST',
+        body: JSON.stringify({ status: 'completed', outcome: 'Completed from dashboard' }),
+      });
+      await refreshAll(true);
+      toast('Field task marked completed.');
+      return;
+    }
+    if (act === 'eco-dlq-replay') {
+      await gatewayFetch(`/api/v1/ecosystem/dlq/${encodeURIComponent(id)}/replay`, { method: 'POST', body: '{}' });
+      await refreshAll(true);
+      toast('Dead-letter event replayed.');
       return;
     }
     if (act === 'p2-enroll') {
@@ -8476,6 +8637,44 @@ async function handleForm(form) {
       state.phase3Chats = [res, ...(state.phase3Chats || [])];
       await refreshAll(true);
       toast(res.handoff_required ? 'Low confidence / sensitive topic — flagged for human handoff.' : 'Chatbot replied.');
+      return;
+    }
+    if (form.id === 'p2FieldTaskForm') {
+      const created = await gatewayFetch('/api/v1/operations-os/field-tasks', {
+        method: 'POST',
+        body: JSON.stringify({ title: obj.title, assigned_to: obj.assigned_to || 'field-team' }),
+      });
+      state.phase2Tasks = [created, ...(state.phase2Tasks || [])];
+      await refreshAll(true);
+      toast('Field task assigned.');
+      return;
+    }
+    if (form.id === 'p2D2cOrderForm') {
+      const res = await gatewayFetch('/api/v1/operations-os/orders/d2c', {
+        method: 'POST',
+        body: JSON.stringify({
+          lifecycle_entity_id: obj.lifecycle_entity_id || null,
+          quantity: Number(obj.quantity || 1),
+          amount_inr: Number(obj.amount_inr || 0),
+        }),
+      });
+      await refreshAll(true);
+      toast(res.stock_deducted ? 'D2C order paid & stock deducted.' : 'D2C order recorded.');
+      return;
+    }
+    if (form.id === 'p3AbForm') {
+      state.phase3AbResult = await gatewayFetch('/api/v1/phase3/ab-experiments/evaluate', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Quick A/B Check',
+          variant_a_views: Number(obj.variant_a_views || 1000),
+          variant_a_conversions: Number(obj.variant_a_conversions || 0),
+          variant_b_views: Number(obj.variant_b_views || 1000),
+          variant_b_conversions: Number(obj.variant_b_conversions || 0),
+        }),
+      });
+      render();
+      toast('A/B statistical significance evaluated.');
       return;
     }
     if (form.id === 'requestChangesForm') {

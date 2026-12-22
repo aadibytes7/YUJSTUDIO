@@ -172,3 +172,30 @@ def test_phase1_offers_personas_event_bus_and_field_capture(tmp_path: Path):
         assert len(events) == 1
         assert events[0]["status"] == "dispatched"
         assert "crm_lead_upsert" in events[0]["payload"]["routed_handlers"]
+
+        # 6. Engineering Standard #3: Circuit Breaker + Dead Letter Queue (DLQ) Replay
+        me = client.get("/api/auth/me").json()
+        ev_id = events[0]["id"]
+        # Trip circuit breaker after 3 failures for 'step_6'
+        for _ in range(3):
+            app.state.ecosystem.mark_event_dead_letter(
+                user_id=me["user_id"],
+                workspace_id=me.get("workspace_id"),
+                event_id=ev_id,
+                error_message="Upstream timeout",
+            )
+        dlq = client.get("/api/v1/ecosystem/dlq").json()
+        assert len(dlq) == 1
+        circuits = client.get("/api/v1/ecosystem/circuit-breakers").json()["circuits"]
+        assert any(c["target"] == "step_6" and c["state"] == "open" for c in circuits)
+
+        # Replay blocked while circuit is open (503)
+        blocked = client.post(f"/api/v1/ecosystem/dlq/{ev_id}/replay", headers=hdr)
+        assert blocked.status_code == 503
+
+        # After cooldown / manual reset, replay succeeds and clears DLQ
+        app.state.ecosystem.circuit_breakers.record_success("step_6")
+        replayed = client.post(f"/api/v1/ecosystem/dlq/{ev_id}/replay", headers=hdr)
+        assert replayed.status_code == 200
+        assert replayed.json()["status"] == "dispatched"
+        assert client.get("/api/v1/ecosystem/dlq").json() == []

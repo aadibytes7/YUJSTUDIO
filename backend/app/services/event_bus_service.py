@@ -50,11 +50,54 @@ FIELD_ACCOUNT_TYPES = ("individual", "retailer", "distributor", "contractor")
 FIELD_CHANNELS = ("mela", "rehri_stall", "door_to_door", "qr_scan", "digital")
 
 
+class CircuitBreakerRegistry:
+    """Engineering Standard #3: Trips after repeated failures to stop hammering failing upstreams."""
+
+    def __init__(self, threshold: int = 3, cooldown_seconds: int = 60) -> None:
+        self.threshold = threshold
+        self.cooldown_seconds = cooldown_seconds
+        self._circuits: dict[str, dict[str, Any]] = {}
+
+    def is_open(self, target: str) -> bool:
+        c = self._circuits.get(target)
+        if not c or c["state"] != "open":
+            return False
+        if (datetime.now(timezone.utc) - c["opened_at"]).total_seconds() >= self.cooldown_seconds:
+            c["state"] = "half_open"
+            return False
+        return True
+
+    def record_failure(self, target: str, error: str = "") -> dict[str, Any]:
+        c = self._circuits.setdefault(target, {"failures": 0, "state": "closed", "opened_at": None, "last_error": ""})
+        c["failures"] += 1
+        c["last_error"] = error[:200]
+        if c["failures"] >= self.threshold:
+            c["state"] = "open"
+            c["opened_at"] = datetime.now(timezone.utc)
+        return dict(c)
+
+    def record_success(self, target: str) -> None:
+        self._circuits[target] = {"failures": 0, "state": "closed", "opened_at": None, "last_error": ""}
+
+    def snapshot(self) -> list[dict[str, Any]]:
+        out = []
+        for target, c in self._circuits.items():
+            self.is_open(target)
+            out.append({
+                "target": target,
+                "state": c["state"],
+                "failures": c["failures"],
+                "last_error": c["last_error"],
+            })
+        return out
+
+
 class EcosystemService:
     """Implements Step 6 Event Bus + Step 1/2/3 Offers, Personas, and Consent-gated Field Capture."""
 
     def __init__(self, db: DatabaseManager) -> None:
         self.db = db
+        self.circuit_breakers = CircuitBreakerRegistry()
 
     @staticmethod
     def _serialize_event(ev: EventLog) -> dict[str, Any]:
@@ -463,3 +506,36 @@ class EcosystemService:
     def list_field_leads(self, *, user_id: str, workspace_id: str | None = None) -> list[dict[str, Any]]:
         with self.db.session(user_id, workspace_id=workspace_id) as db:
             return [self._serialize_field_lead(r) for r in list_owned(db, FieldLeadCapture, user_id, workspace_id=workspace_id)]
+
+    def mark_event_dead_letter(
+        self, *, user_id: str, workspace_id: str | None = None, event_id: str, error_message: str, target: str | None = None
+    ) -> dict[str, Any]:
+        with self.db.session(user_id, workspace_id=workspace_id) as db:
+            ev = get_owned(db, EventLog, event_id, user_id, workspace_id=workspace_id)
+            if not ev:
+                raise HTTPException(404, "Event not found")
+            ev.status = "dead_letter"
+            ev.retry_count = (ev.retry_count or 0) + 1
+            ev.last_error = error_message[:400]
+            db.flush()
+            self.circuit_breakers.record_failure(target or ev.source_domain, error_message)
+            return self._serialize_event(ev)
+
+    def list_dead_letter_events(self, *, user_id: str, workspace_id: str | None = None) -> list[dict[str, Any]]:
+        with self.db.session(user_id, workspace_id=workspace_id) as db:
+            rows = list_owned(db, EventLog, user_id, workspace_id=workspace_id, limit=200)
+            return [self._serialize_event(r) for r in rows if r.status == "dead_letter"]
+
+    def replay_dead_letter_event(self, *, user_id: str, workspace_id: str | None = None, event_id: str) -> dict[str, Any]:
+        with self.db.session(user_id, workspace_id=workspace_id) as db:
+            ev = get_owned(db, EventLog, event_id, user_id, workspace_id=workspace_id)
+            if not ev:
+                raise HTTPException(404, "Dead-letter event not found")
+            if self.circuit_breakers.is_open(ev.source_domain):
+                raise HTTPException(503, f"Circuit breaker is OPEN for '{ev.source_domain}'; wait for cooldown before replaying")
+            ev.status = "dispatched"
+            ev.dispatched_at = datetime.now(timezone.utc)
+            ev.last_error = None
+            db.flush()
+            self.circuit_breakers.record_success(ev.source_domain)
+            return self._serialize_event(ev)
