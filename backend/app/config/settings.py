@@ -84,6 +84,7 @@ class Config:
     youtube_client_id: str = ""
     youtube_client_secret: str = ""
     youtube_redirect_uri: str = ""
+    youtube_api_key: str = ""
 
     # Supabase Storage
     supabase_url: str = ""
@@ -230,6 +231,7 @@ class Config:
             youtube_client_id=os.getenv("YOUTUBE_CLIENT_ID", "") or os.getenv("GOOGLE_CLIENT_ID", ""),
             youtube_client_secret=os.getenv("YOUTUBE_CLIENT_SECRET", "") or os.getenv("GOOGLE_CLIENT_SECRET", ""),
             youtube_redirect_uri=os.getenv("YOUTUBE_REDIRECT_URI", ""),
+            youtube_api_key=os.getenv("YT_API_KEY", "") or os.getenv("YOUTUBE_API_KEY", ""),
             supabase_url=os.getenv("SUPABASE_URL", ""),
             supabase_service_key=os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_SECRET_KEY", ""),
             supabase_storage_bucket=os.getenv("SUPABASE_STORAGE_BUCKET", "yuj-media-assets"),

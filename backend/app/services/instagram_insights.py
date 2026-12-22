@@ -15,7 +15,17 @@ from app.services.instagram_oauth import INSTAGRAM_GRAPH_BASE, InstagramOAuthSer
 from app.services.social_platforms import MultiPlatformInsightsService, MultiPlatformOAuthService
 
 ACCOUNT_METRICS = ["reach", "views", "total_interactions"]
-MEDIA_METRICS = ["views", "reach", "likes", "comments", "shares", "saved", "total_interactions"]
+MEDIA_METRICS = [
+    "views",
+    "reach",
+    "likes",
+    "comments",
+    "shares",
+    "saved",
+    "total_interactions",
+    "subscribers_gained",
+    "average_view_percentage",
+]
 
 
 class InstagramInsightsService:
@@ -417,6 +427,8 @@ class InstagramInsightsService:
                 "shares": m.get("shares"),
                 "clicks": m.get("clicks"),
                 "total_interactions": m.get("total_interactions"),
+                "subscribers_gained": m.get("subscribers_gained"),
+                "average_view_percentage": m.get("average_view_percentage"),
                 "metric_statuses": st,
             })
 
@@ -436,7 +448,8 @@ class InstagramInsightsService:
         writer.writerow([
             "job_id", "content_id", "brand_id", "account_id", "platform",
             "remote_post_id", "published_at", "views", "reach", "likes",
-            "comments", "shares", "saved", "clicks", "total_interactions", "permalink",
+            "comments", "shares", "saved", "clicks", "total_interactions",
+            "subscribers_gained", "average_view_percentage", "permalink",
         ])
         for p in overview.get("posts", []):
             writer.writerow([
@@ -450,6 +463,8 @@ class InstagramInsightsService:
                 p.get("saved") if p.get("saved") is not None else "",
                 p.get("clicks") if p.get("clicks") is not None else "",
                 p.get("total_interactions") if p.get("total_interactions") is not None else "",
+                p.get("subscribers_gained") if p.get("subscribers_gained") is not None else "",
+                p.get("average_view_percentage") if p.get("average_view_percentage") is not None else "",
                 p.get("permalink", ""),
             ])
         return buf.getvalue()
