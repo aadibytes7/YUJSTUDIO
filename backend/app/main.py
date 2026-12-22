@@ -27,6 +27,7 @@ from app.routers import (
     media,
     oauth,
     operations_os,
+    phase3,
     proxy,
     publish,
     saas,
@@ -41,6 +42,7 @@ from app.services.compliance_service import ComplianceService
 from app.services.creative_studio import CreativeStudioService
 from app.services.event_bus_service import EcosystemService
 from app.services.phase2_operations_service import Phase2OperationsService
+from app.services.phase3_intelligence_service import Phase3IntelligenceService
 from app.services.instagram_insights import InstagramInsightsService
 from app.services.instagram_oauth import InstagramOAuthService
 from app.services.instagram_publishing import InstagramPublishingService
@@ -165,6 +167,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     app.state.creative = creative_service
     app.state.ecosystem = EcosystemService(db)
     app.state.phase2_ops = Phase2OperationsService(db, app.state.ecosystem)
+    app.state.phase3 = Phase3IntelligenceService(db, app.state.ecosystem)
     app.state.outbound_transport = None
 
     @app.middleware("http")
@@ -262,6 +265,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     app.include_router(creative.router)
     app.include_router(ecosystem.router)
     app.include_router(operations_os.router)
+    app.include_router(phase3.router)
     app.include_router(webhooks.router)
     app.include_router(proxy.router)
 

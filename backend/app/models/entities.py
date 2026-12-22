@@ -1033,3 +1033,81 @@ class D2COrder(Base):
     stock_deducted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     paid_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class GoalCampaignRule(Base):
+    """Step 7: Goal-based automation rule that auto-stops promos once a user converts."""
+
+    __tablename__ = "goal_campaign_rules"
+    __table_args__ = (Index("ix_goal_rules_workspace", "workspace_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("gcr"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    goal_event: Mapped[str] = mapped_column(String(48), nullable=False, default="purchase")
+    stopped_contacts_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class ChatbotConversation(Base):
+    """Step 8: AI Chatbot, <85% confidence human handoff, and Store Locator logs."""
+
+    __tablename__ = "chatbot_conversations"
+    __table_args__ = (Index("ix_chatbot_workspace", "workspace_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("bot"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    crm_record_id: Mapped[Optional[str]] = mapped_column(ForeignKey("crm_records.id", ondelete="SET NULL"), nullable=True)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False, default="whatsapp")
+    message_text: Mapped[str] = mapped_column(Text, nullable=False)
+    detected_intent: Mapped[str] = mapped_column(String(64), nullable=False)
+    confidence_score: Mapped[float] = mapped_column(Float, nullable=False, default=0.9)
+    reply_text: Mapped[str] = mapped_column(Text, nullable=False)
+    handoff_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    handoff_reason: Mapped[Optional[str]] = mapped_column(String(200), nullable=True)
+    store_results_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    model_used: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-flash")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class CostBudgetPolicy(Base):
+    """Engineering Standard #8: Monthly API/LLM budget with 80% soft alert and 100% auto-fallback."""
+
+    __tablename__ = "cost_budget_policies"
+    __table_args__ = (Index("ix_cost_budget_workspace", "workspace_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("cbp"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    monthly_budget_inr: Mapped[float] = mapped_column(Float, nullable=False, default=5000.0)
+    spent_inr: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    soft_threshold_pct: Mapped[int] = mapped_column(Integer, nullable=False, default=80)
+    primary_model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-flash")
+    fallback_model: Mapped[str] = mapped_column(String(64), nullable=False, default="gemini-2.5-flash-lite")
+    soft_alert_triggered: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    hard_limit_fallback_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class ABExperiment(Base):
+    """Step 12: A/B testing with statistical significance calculation."""
+
+    __tablename__ = "ab_experiments"
+    __table_args__ = (Index("ix_ab_exp_workspace", "workspace_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("abx"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    variant_a_views: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    variant_a_conversions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    variant_b_views: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    variant_b_conversions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    winner: Mapped[str] = mapped_column(String(24), nullable=False, default="inconclusive")
+    p_value: Mapped[float] = mapped_column(Float, nullable=False, default=1.0)
+    is_significant: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

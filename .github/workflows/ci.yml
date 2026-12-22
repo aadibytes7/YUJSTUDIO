@@ -64,7 +64,7 @@ jobs:
           alembic history
           CURRENT_REV="$(alembic current)"
           echo "$CURRENT_REV"
-          echo "$CURRENT_REV" | grep -q "0009_crm_handoff_lifecycle (head)"
+          echo "$CURRENT_REV" | grep -q "0010_phase3_chatbot_roi_guardrails (head)"
       - name: Run pytest suite (SQLite + live PostgreSQL RLS + live Redis)
         env:
           PYTHONPATH: backend
