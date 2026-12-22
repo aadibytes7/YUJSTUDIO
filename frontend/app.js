@@ -5183,7 +5183,7 @@ function renderEcosystem() {
               </div>
               <div style="display:flex; gap:8px; align-items:center;">
                 <span class="tag ${o.is_validated ? 'good' : 'warn'}">${o.is_validated ? 'Validated' : 'Draft'}</span>
-                ${!o.is_validated ? `<button type="button" class="btn btn-sm btn-subtle" data-act="eco-validate-offer" data-id="${e(o.id)}">Validate</button>` : ''}
+                ${!o.is_validated ? `<button type="button" class="btn btn-sm btn-subtle" data-action="eco-validate-offer" data-id="${e(o.id)}">Validate</button>` : ''}
               </div>
             </div>
           `).join('') : '<p class="muted">No offers defined yet.</p>'}
@@ -5234,7 +5234,7 @@ function renderEcosystem() {
           <select id="ecoQrCampaignSelect" style="flex:1; min-width:180px;">
             ${campaigns.length ? campaigns.map(c => `<option value="${e(c.id)}">${e(c.name)}</option>`).join('') : '<option value="">No campaigns yet</option>'}
           </select>
-          <button type="button" class="btn btn-primary btn-sm" data-act="eco-campaign-qr">Generate QR</button>
+          <button type="button" class="btn btn-primary btn-sm" data-action="eco-campaign-qr">Generate QR</button>
         </div>
         ${attr ? `
           <div style="display:flex; gap:14px; align-items:center; padding:12px; border:1px solid var(--border-subtle); border-radius:10px;">
@@ -5333,7 +5333,7 @@ function renderEcosystem() {
                 <strong>${e(r.full_name)}</strong>
                 <div class="muted" style="font-size:12px;">${e(r.account_type)} · stage: ${e(r.stage)} · score: ${e(r.lead_score)}</div>
               </div>
-              <button type="button" class="btn btn-sm btn-subtle" data-act="p2-handoff" data-id="${e(r.id)}">Handoff to Sales Pro</button>
+              <button type="button" class="btn btn-sm btn-subtle" data-action="p2-handoff" data-id="${e(r.id)}">Handoff to Sales Pro</button>
             </div>
           `).join('') : '<p class="muted">No CRM records yet.</p>'}
         </div>
@@ -5366,7 +5366,7 @@ function renderEcosystem() {
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
                 ${ent.ads_paused ? '<span class="tag warn">Ads Paused</span>' : ''}
-                ${ent.template_type === 'gurukul_batch' ? `<button type="button" class="btn btn-sm btn-subtle" data-act="p2-enroll" data-id="${e(ent.id)}">+1 Seat</button>` : ''}
+                ${ent.template_type === 'gurukul_batch' ? `<button type="button" class="btn btn-sm btn-subtle" data-action="p2-enroll" data-id="${e(ent.id)}">+1 Seat</button>` : ''}
               </div>
             </div>
           `).join('') : '<p class="muted">No lifecycle entities yet.</p>'}
@@ -5412,7 +5412,7 @@ function renderEcosystem() {
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
           ${['marketing', 'sales', 'gurukul_ops', 'startup_studio', 'field_team'].map(rv => `
-            <button type="button" class="btn btn-sm ${state.phase3RoleView === rv ? 'btn-primary' : 'btn-subtle'}" data-act="p3-role-tab" data-role="${rv}">${e(rv.replace('_', ' '))}</button>
+            <button type="button" class="btn btn-sm ${state.phase3RoleView === rv ? 'btn-primary' : 'btn-subtle'}" data-action="p3-role-tab" data-role="${rv}">${e(rv.replace('_', ' '))}</button>
           `).join('')}
         </div>
         ${state.phase3Dashboard ? (() => {
@@ -5442,7 +5442,7 @@ function renderEcosystem() {
       <section class="card" style="padding:18px 20px;">
         <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <h3>10. Step 9: Field Tasks &amp; Overdue Escalation</h3>
-          <button type="button" class="btn btn-sm btn-subtle" data-act="p2-escalate-tasks">Escalate Overdue</button>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="p2-escalate-tasks">Escalate Overdue</button>
         </div>
         <form id="p2FieldTaskForm" class="form-stack" style="margin-bottom:12px;">
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
@@ -5460,7 +5460,7 @@ function renderEcosystem() {
               </div>
               <div style="display:flex; gap:6px; align-items:center;">
                 <span class="tag ${t.status === 'escalated' ? 'bad' : (t.status === 'completed' ? 'good' : '')}">${e(t.status)}</span>
-                ${t.status !== 'completed' ? `<button type="button" class="btn btn-sm btn-subtle" data-act="p2-complete-task" data-id="${e(t.id)}">Complete</button>` : ''}
+                ${t.status !== 'completed' ? `<button type="button" class="btn btn-sm btn-subtle" data-action="p2-complete-task" data-id="${e(t.id)}">Complete</button>` : ''}
               </div>
             </div>
           `).join('') : '<p class="muted">No field tasks yet.</p>'}
@@ -5626,7 +5626,7 @@ function renderOperations() {
                 <strong><code>${e(ev.event_type)}</code> (${e(ev.source_domain)})</strong>
                 <div class="muted" style="font-size:12px;">${e(ev.last_error || 'Failed dispatch')}</div>
               </div>
-              <button type="button" class="btn btn-sm btn-subtle" data-act="eco-dlq-replay" data-id="${e(ev.id)}">Replay</button>
+              <button type="button" class="btn btn-sm btn-subtle" data-action="eco-dlq-replay" data-id="${e(ev.id)}">Replay</button>
             </div>
           `).join('') : '<div class="muted">Dead Letter Queue is empty.</div>'}
         </div>
@@ -6612,7 +6612,7 @@ function jobModal(id) {
         </div>
         ${j.remote_post_id ? `<span class="tag good">${icon('check')} Verified Receipt</span>` : (j.error ? `<span class="tag bad">Failed</span>` : '')}
       </div>
-      ${j.permalink ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12.5px;"><a href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">View Live Post ↗</a>${String(j.platform || '').toLowerCase() === 'youtube' && j.remote_post_id && j.account_id ? `<button class="btn btn-sm btn-subtle" type="button" data-act="yt-comments" data-account="${e(j.account_id)}" data-video="${e(j.remote_post_id)}">YouTube Comments &amp; Stats</button>` : ''}</div>` : ''}
+      ${j.permalink ? `<div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12.5px;"><a href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">View Live Post ↗</a>${String(j.platform || '').toLowerCase() === 'youtube' && j.remote_post_id && j.account_id ? `<button class="btn btn-sm btn-subtle" type="button" data-action="yt-comments" data-account="${e(j.account_id)}" data-video="${e(j.remote_post_id)}">YouTube Comments &amp; Stats</button>` : ''}</div>` : ''}
 
       ${j.error ? `
         <div class="notice error" style="margin-top:12px; background:rgba(239, 68, 68, 0.14); border:1px solid rgba(239, 68, 68, 0.4); color:#fca5a5; padding:12px 14px; border-radius:var(--radius-md); font-size:13px; line-height:1.5;">
@@ -7845,7 +7845,7 @@ async function handleAction(btn) {
               <p style="margin:6px 0 8px; font-size:13px;">${e(c.text)}</p>
               <div style="display:flex; gap:8px;">
                 <input type="text" class="ig-new-brand-input" style="flex:1; min-width:0;" placeholder="Write a reply..." data-yt-reply-input="${e(c.id)}" />
-                <button type="button" class="btn btn-sm btn-primary" data-act="yt-reply" data-account="${e(accountId)}" data-parent="${e(c.id)}">Reply</button>
+                <button type="button" class="btn btn-sm btn-primary" data-action="yt-reply" data-account="${e(accountId)}" data-parent="${e(c.id)}">Reply</button>
               </div>
             </div>
           `).join('')
