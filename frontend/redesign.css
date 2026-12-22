@@ -6,46 +6,46 @@
 
 /* ---- 1. Design tokens (dark theme). Light theme keeps its own values. ---- */
 :root {
-  --yuj-bg: #0B0F17;
-  --yuj-bg-2: #111827;
-  --yuj-card: #111827;
-  --yuj-orange: #FF7425;
-  --yuj-cyan: #16B8E8;
-  --yuj-purple: #A78BFA;
-  --yuj-text: #F3F6FA;
+  --yuj-bg: #0F1722;
+  --yuj-bg-2: #15202E;
+  --yuj-card: #182332;
+  --yuj-orange: #3B82F6;
+  --yuj-cyan: #10B981;
+  --yuj-purple: #6366F1;
+  --yuj-text: #F1F5F9;
   --yuj-text-2: #94A3B8;
-  --yuj-border: rgba(148, 163, 184, 0.14);
+  --yuj-border: rgba(148, 163, 184, 0.16);
 
   --bg-main: var(--yuj-bg);
-  --bg-sidebar: #090D14;
+  --bg-sidebar: #131D2B;
   --bg-surface: var(--yuj-card);
-  --bg-surface-elevated: #161F30;
-  --bg-surface-hover: #1E293B;
+  --bg-surface-elevated: #1E2B3D;
+  --bg-surface-hover: #253449;
   --bg-panel: var(--yuj-bg-2);
-  --bg-panel-elevated: #161F30;
-  --bg-glass: rgba(17, 24, 39, 0.92);
+  --bg-panel-elevated: #1E2B3D;
+  --bg-glass: rgba(24, 35, 50, 0.94);
 
-  --primary-accent: var(--yuj-orange);
-  --primary-accent-hover: #FF8B47;
-  --primary-accent-glow: rgba(255, 116, 37, 0.18);
-  --primary-accent-subtle: rgba(255, 116, 37, 0.12);
-  --primary-accent-text: #0B0F17;
-  --secondary-accent: var(--yuj-cyan);
-  --secondary-accent-hover: #38BDF8;
-  --secondary-accent-glow: rgba(22, 184, 232, 0.16);
-  --secondary-accent-subtle: rgba(22, 184, 232, 0.10);
-  --accent-orange: var(--yuj-orange);
-  --accent-teal: var(--yuj-cyan);
-  --accent-violet: var(--yuj-purple);
+  --primary-accent: #3B82F6;
+  --primary-accent-hover: #60A5FA;
+  --primary-accent-glow: rgba(59, 130, 246, 0.22);
+  --primary-accent-subtle: rgba(59, 130, 246, 0.14);
+  --primary-accent-text: #FFFFFF;
+  --secondary-accent: #10B981;
+  --secondary-accent-hover: #34D399;
+  --secondary-accent-glow: rgba(16, 185, 129, 0.2);
+  --secondary-accent-subtle: rgba(16, 185, 129, 0.12);
+  --accent-orange: #3B82F6;
+  --accent-teal: #10B981;
+  --accent-violet: #6366F1;
 
   --text-primary: var(--yuj-text);
   --text-secondary: var(--yuj-text-2);
-  --text-muted: #7C8CA3;
+  --text-muted: #7C8EA6;
   --text-dim: #64748B;
 
-  --border-subtle: rgba(148, 163, 184, 0.12);
-  --border-medium: rgba(148, 163, 184, 0.22);
-  --border-panel: rgba(148, 163, 184, 0.14);
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --border-medium: rgba(148, 163, 184, 0.24);
+  --border-panel: rgba(148, 163, 184, 0.16);
 
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --font-heading: "Space Grotesk", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
@@ -86,8 +86,9 @@ html:not([data-theme="light"]) .sidebar { background: linear-gradient(180deg, #0
           mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 14' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 7h5l3-5 5 10 3-5h6'/%3E%3C/svg%3E") center/contain no-repeat; }
 .nav-item.active .nav-badge, .nav-item.active .nav-count { margin-left: 0; }
 .active-sidebar-pill, [data-layout-id="activeSidebarPill"] {
-  background: var(--yuj-orange);
-  box-shadow: 0 2px 10px rgba(255, 116, 37, 0.2);
+  background: linear-gradient(90deg, rgba(59, 130, 246, 0.22) 0%, rgba(59, 130, 246, 0.08) 100%);
+  border: 1px solid rgba(59, 130, 246, 0.45);
+  box-shadow: 0 2px 10px rgba(59, 130, 246, 0.16);
 }
 .nav-item:focus-visible { outline-offset: -2px; }
 
@@ -331,15 +332,15 @@ html:not([data-theme="light"]) textarea:focus {
 }
 
 .btn-primary {
-  background: var(--yuj-orange);
-  color: #0B0F17;
-  border: 1px solid transparent;
+  background: #2563EB;
+  color: #FFFFFF;
+  border: 1px solid rgba(96, 165, 250, 0.35);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
 .btn-primary:hover {
-  background: var(--primary-accent-hover);
-  box-shadow: 0 4px 14px rgba(255, 116, 37, 0.22);
+  background: #3B82F6;
+  box-shadow: 0 4px 14px rgba(59, 130, 246, 0.26);
 }
 
 html:not([data-theme="light"]) .btn-subtle {
@@ -380,4 +381,203 @@ html:not([data-theme="light"]) table tbody tr:hover {
   font-weight: 600;
   font-size: 11.5px;
   letter-spacing: 0.01em;
+}
+
+/* ---- 15. Executive Lifecycle & Attribution Components ---- */
+.yuj-exec-topbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.yuj-exec-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.yuj-exec-pill {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 8px;
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.yuj-exec-pill.is-live {
+  color: #34D399;
+  border-color: rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.1);
+}
+
+.yuj-kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.yuj-kpi-tile {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.yuj-kpi-tile-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.yuj-kpi-tile-val {
+  font-family: var(--font-heading);
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.yuj-kpi-tile-sub {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.yuj-seg-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px;
+  background: var(--bg-main);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  margin-bottom: 16px;
+}
+
+.yuj-seg-tab {
+  padding: 8px 10px;
+  border-radius: 7px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  cursor: pointer;
+  text-align: center;
+}
+
+.yuj-seg-tab.is-active {
+  background: var(--bg-surface-elevated);
+  color: var(--text-primary);
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.yuj-chevron-flow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  gap: 6px;
+  margin-bottom: 16px;
+}
+
+.yuj-chevron-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.yuj-chevron-bar {
+  width: 100%;
+  padding: 9px 8px;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #fff;
+  border-radius: 6px;
+  background: #1E3A5F;
+  border: 1px solid rgba(59, 130, 246, 0.35);
+}
+
+.yuj-chevron-bar.is-done { background: #2563EB; }
+.yuj-chevron-bar.is-active { background: #059669; border-color: rgba(52, 211, 153, 0.5); }
+.yuj-chevron-bar.is-idle { background: var(--bg-surface-elevated); color: var(--text-secondary); border-color: var(--border-subtle); }
+
+.yuj-chevron-count {
+  font-family: var(--font-heading);
+  font-size: 15px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.yuj-funnel-bars {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  gap: 8px;
+  align-items: end;
+  height: 148px;
+  padding: 12px 6px 4px;
+}
+
+.yuj-funnel-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  justify-content: flex-end;
+}
+
+.yuj-funnel-val {
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-primary);
+}
+
+.yuj-funnel-fill {
+  width: 100%;
+  border-radius: 6px 6px 2px 2px;
+  background: linear-gradient(180deg, #3B82F6 0%, #1D4ED8 100%);
+  min-height: 10px;
+}
+
+.yuj-funnel-lbl {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+
+.yuj-alert-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: rgba(245, 158, 11, 0.08);
+  color: #FCD34D;
+  margin-bottom: 8px;
+}
+
+.yuj-escalation-box {
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: rgba(239, 68, 68, 0.09);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
 }
