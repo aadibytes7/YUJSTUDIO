@@ -258,6 +258,7 @@ const state = {
   ecosystemDlq: [],
   ecosystemCircuits: [],
   ytOutliersResult: null,
+  ecoLifecycleTab: 'startup_venture',
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -5168,12 +5169,174 @@ function renderEcosystem() {
   const campaigns = state.campaigns || [];
   const attr = state.ecosystemCampaignAttr;
 
+  const lifecycles = state.phase2Lifecycle || [];
+  const crm = state.phase2Crm || [];
+  const tasks = state.phase2Tasks || [];
+  const dash = state.phase3Dashboard || {};
+  const lcTab = state.ecoLifecycleTab || 'startup_venture';
+  const batches = lifecycles.filter(l => l.template_type === 'gurukul_batch');
+  const ventures = lifecycles.filter(l => l.template_type === 'startup_venture');
+  const stocks = lifecycles.filter(l => l.template_type === 'product_stock');
+  const lowStocks = stocks.filter(s => s.stage === 'low_stock' || s.stage === 'out_of_stock');
+  const fullBatches = batches.filter(b => b.ads_paused || b.stage === 'seats_full');
+  const mentorsCount = crm.filter(c => c.account_type === 'startup_mentor').length;
+  const completedTasks = tasks.filter(t => t.status === 'completed').length;
+  const escalatedTasks = tasks.filter(t => t.status === 'escalated').length;
+  const taskPct = tasks.length ? Math.round((completedTasks / tasks.length) * 100) : 0;
+
+  const chevronStages = lcTab === 'gurukul_batch'
+    ? [
+        { key: 'draft', label: 'Draft', count: batches.filter(b => b.stage === 'draft').length, cls: 'is-done' },
+        { key: 'launch', label: 'Launch', count: batches.filter(b => b.stage === 'launch').length, cls: 'is-done' },
+        { key: 'active', label: 'Active', count: batches.filter(b => b.stage === 'active').length, cls: 'is-active' },
+        { key: 'seats_full', label: 'Seats Full', count: fullBatches.length, cls: 'is-active' },
+        { key: 'closed', label: 'Closed', count: batches.filter(b => b.stage === 'closed').length, cls: 'is-idle' },
+      ]
+    : lcTab === 'product_stock'
+      ? [
+          { key: 'in_stock', label: 'In Stock', count: stocks.filter(s => s.stage === 'in_stock').length, cls: 'is-active' },
+          { key: 'low_stock', label: 'Low Stock', count: stocks.filter(s => s.stage === 'low_stock').length, cls: 'is-done' },
+          { key: 'out_of_stock', label: 'Out of Stock', count: stocks.filter(s => s.stage === 'out_of_stock').length, cls: 'is-idle' },
+        ]
+      : [
+          { key: 'idea', label: 'Idea & Screen', count: ventures.filter(v => ['idea', 'screening'].includes(v.stage)).length, cls: 'is-done' },
+          { key: 'validation', label: 'Validation', count: ventures.filter(v => v.stage === 'validation').length, cls: 'is-done' },
+          { key: 'prototype_mvp', label: 'Prototype/MVP', count: ventures.filter(v => v.stage === 'prototype_mvp').length, cls: 'is-done' },
+          { key: 'incubation', label: 'Incubation', count: ventures.filter(v => v.stage === 'incubation').length, cls: 'is-done' },
+          { key: 'business_launch', label: 'Product Launch', count: ventures.filter(v => v.stage === 'business_launch').length, cls: 'is-active' },
+          { key: 'growth', label: 'Growth & Scale', count: ventures.filter(v => ['growth', 'scale_exit'].includes(v.stage)).length, cls: 'is-idle' },
+        ];
+
+  const funnelCounts = [
+    { lbl: 'See Yuj', val: Math.max(state.content.length, offers.length, 1) },
+    { lbl: 'Trust Yuj', val: state.content.filter(c => c.status === 'approved' || c.status === 'published').length },
+    { lbl: 'Find Yuj', val: crm.filter(c => c.account_type === 'b2b').length },
+    { lbl: 'Buy Yuj', val: dash.sales?.d2c_orders_count ?? 0 },
+    { lbl: 'Talk About', val: state.jobs.filter(j => j.status === 'published').length },
+    { lbl: 'Recommend', val: dash.sales?.sales_pro_handoffs_sent ?? 0 },
+    { lbl: 'Buy Again', val: crm.filter(c => ['converted', 'active_partner', 'retention'].includes(c.stage)).length },
+    { lbl: 'Track', val: dash.marketing?.offline_qr_attributed_leads ?? fieldLeads.length },
+  ];
+  const maxFunnel = Math.max(1, ...funnelCounts.map(f => f.val));
+
   return `
-    <div class="page-heading">
+    <div class="yuj-exec-topbar">
       <div>
-        <h1>Ecosystem &amp; Event Bus</h1>
-        <p>Phase 1 backbone: Step 1 Offers &amp; Validator, Step 2 Personas, Step 3 Offline QR Attribution, and Step 6 Consent-Gated Field Capture.</p>
+        <h1 style="margin:0; font-size:20px; letter-spacing:0.03em; text-transform:uppercase;">Entity Lifecycle Engine &amp; Business Outcomes (Steps 1 – 15)</h1>
       </div>
+      <div class="yuj-exec-pills">
+        <span class="yuj-exec-pill is-live">● Live Engine</span>
+        <span class="yuj-exec-pill">3 Lifecycle Templates Connected</span>
+        <span class="yuj-exec-pill">ROI &amp; Attribution Active</span>
+      </div>
+    </div>
+
+    <div class="yuj-kpi-strip">
+      <div class="yuj-kpi-tile">
+        <div class="yuj-kpi-tile-head"><span>D2C Revenue (Attributed)</span><span class="tag good">₹</span></div>
+        <div class="yuj-kpi-tile-val">₹${formatNumber(dash.sales?.d2c_revenue_inr ?? 0)}</div>
+        <div class="yuj-kpi-tile-sub">QR Attributed Leads: ${e(dash.marketing?.offline_qr_attributed_leads ?? fieldLeads.length)}</div>
+      </div>
+      <div class="yuj-kpi-tile">
+        <div class="yuj-kpi-tile-head"><span>Gurukul Cohort Batches</span><span class="tag">Step 11</span></div>
+        <div class="yuj-kpi-tile-val">${formatNumber(batches.length)}</div>
+        <div class="yuj-kpi-tile-sub">${fullBatches.length} Seats Full (Ads Auto-Paused)</div>
+      </div>
+      <div class="yuj-kpi-tile">
+        <div class="yuj-kpi-tile-head"><span>Startup Studio Ventures</span><span class="tag">Step 11</span></div>
+        <div class="yuj-kpi-tile-val">${formatNumber(ventures.length)}</div>
+        <div class="yuj-kpi-tile-sub">Mentors &amp; Founders in CRM: ${mentorsCount}</div>
+      </div>
+      <div class="yuj-kpi-tile">
+        <div class="yuj-kpi-tile-head"><span>Physical Product Inventory</span><span class="tag ${lowStocks.length ? 'warn' : 'good'}">${lowStocks.length ? 'Alert' : 'OK'}</span></div>
+        <div class="yuj-kpi-tile-val">${formatNumber(stocks.length)}</div>
+        <div class="yuj-kpi-tile-sub">SKUs · Low-Stock Alerts: ${lowStocks.length}</div>
+      </div>
+    </div>
+
+    <div class="grid-2" style="gap:16px; margin-bottom:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>Step 11: Entity Lifecycle Engine (Multi-Template Tracker)</h3>
+        </div>
+        <div class="yuj-seg-tabs">
+          <button type="button" class="yuj-seg-tab ${lcTab === 'gurukul_batch' ? 'is-active' : ''}" data-action="eco-lifecycle-tab" data-tab="gurukul_batch">Gurukul Cohort Batches</button>
+          <button type="button" class="yuj-seg-tab ${lcTab === 'startup_venture' ? 'is-active' : ''}" data-action="eco-lifecycle-tab" data-tab="startup_venture">Startup Studio Ventures</button>
+          <button type="button" class="yuj-seg-tab ${lcTab === 'product_stock' ? 'is-active' : ''}" data-action="eco-lifecycle-tab" data-tab="product_stock">Product Inventory Ledger</button>
+        </div>
+        <div class="yuj-chevron-flow">
+          ${chevronStages.map(st => `
+            <div class="yuj-chevron-step">
+              <div class="yuj-chevron-bar ${st.cls}">${e(st.label)}</div>
+              <div class="yuj-chevron-count">${e(st.count)}</div>
+            </div>
+          `).join('')}
+        </div>
+        <div>
+          ${fullBatches.map(b => `<div class="yuj-alert-box">Alert: Gurukul Batch <strong>${e(b.name)}</strong> Seats Full (Auto-stop Ads Triggered)</div>`).join('')}
+          ${lowStocks.map(s => `<div class="yuj-alert-box">Stock Alert: <strong>${e(s.name)}</strong> (${e(s.current_count)} left · ${e(s.stage)})</div>`).join('')}
+          ${!fullBatches.length && !lowStocks.length ? '<div class="muted" style="font-size:12.5px;">No low-stock or seats-full alerts active.</div>' : ''}
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3>Step 12 &amp; 13: Analytics, Attribution &amp; ROI (8 Marketing Functions)</h3>
+        </div>
+        <div style="display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:8px; margin-bottom:10px;">
+          <div class="stat-card"><span class="muted">Digital Posts</span><strong>${formatNumber(state.jobs.filter(j => j.status === 'published').length)}</strong></div>
+          <div class="stat-card"><span class="muted">Offline Mela/Stall</span><strong>${formatNumber(fieldLeads.filter(f => f.source_channel !== 'digital').length)}</strong></div>
+          <div class="stat-card"><span class="muted">Store Locator QR</span><strong>${formatNumber(fieldLeads.filter(f => f.source_channel === 'qr_scan').length)}</strong></div>
+        </div>
+        <div class="yuj-funnel-bars">
+          ${funnelCounts.map(fc => {
+            const pct = Math.max(12, Math.round((fc.val / maxFunnel) * 100));
+            return `
+              <div class="yuj-funnel-col">
+                <div class="yuj-funnel-val">${e(fc.val)}</div>
+                <div class="yuj-funnel-fill" style="height:${pct}%;"></div>
+                <div class="yuj-funnel-lbl" title="${e(fc.lbl)}">${e(fc.lbl)}</div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+        ${state.phase3AbResult ? `<div class="notice info" style="margin-top:10px;">A/B Winner: <strong>${e(state.phase3AbResult.winner)}</strong> · p-value: <code>${e(state.phase3AbResult.p_value)}</code></div>` : ''}
+      </section>
+    </div>
+
+    <div class="grid-2" style="gap:16px; margin-bottom:20px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>Step 14: Lifecycle Community &amp; Contribution Loop</h3>
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:wrap;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center; font-size:12px;">
+            <span class="tag">Student</span> → <span class="tag">Graduate</span> → <span class="tag good">Alumni</span> → <span class="tag">Volunteer</span> → <span class="tag good">Mentor</span>
+          </div>
+          <div style="display:flex; gap:18px;">
+            <div><strong style="font-size:20px;">${formatNumber(personas.filter(p => p.segment_type === 'gurukul').length)}</strong><div class="muted" style="font-size:11.5px;">Gurukul Personas</div></div>
+            <div><strong style="font-size:20px;">${formatNumber(mentorsCount)}</strong><div class="muted" style="font-size:11.5px;">Mentors in CRM</div></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <h3>Step 13: Live Executive KPIs &amp; Field Escalation</h3>
+        </div>
+        <div style="display:grid; grid-template-columns:1.4fr 1fr; gap:12px; align-items:stretch;">
+          <div class="setting-row" style="flex-direction:column; align-items:stretch; gap:8px;">
+            <div style="display:flex; justify-content:space-between; font-size:12.5px;"><span>Field Task Completion</span><strong>${taskPct}% (${completedTasks}/${tasks.length})</strong></div>
+            <div style="height:8px; background:var(--bg-main); border-radius:999px; overflow:hidden;"><div style="height:100%; width:${taskPct}%; background:#10B981;"></div></div>
+            <div style="font-size:12px;" class="muted">Events Logged: ${events.length} · Handoffs: ${(state.phase2Handoffs || []).length}</div>
+          </div>
+          <div class="yuj-escalation-box">
+            <div style="font-size:11.5px; color:#FCA5A5; font-weight:700;">Overdue Escalation</div>
+            <div style="font-size:24px; font-weight:700; color:#F87171;">${escalatedTasks}</div>
+            <div style="font-size:11.5px; color:#FCA5A5;">Critical Overdue Tasks</div>
+          </div>
+        </div>
+      </section>
     </div>
 
     <div class="grid-2" style="gap:16px; margin-bottom:16px;">
@@ -7810,6 +7973,11 @@ async function handleAction(btn) {
       state.phase2Handoffs = [h, ...(state.phase2Handoffs || [])];
       render();
       toast('Lead handed off to Sales Pro (Appendix schema).');
+      return;
+    }
+    if (act === 'eco-lifecycle-tab') {
+      state.ecoLifecycleTab = btn.dataset.tab || 'startup_venture';
+      render();
       return;
     }
     if (act === 'p3-role-tab') {
