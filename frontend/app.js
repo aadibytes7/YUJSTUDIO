@@ -7778,7 +7778,7 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'p3-role-tab') {
-      const role = el.dataset.role || 'marketing';
+      const role = btn.dataset.role || 'marketing';
       state.phase3RoleView = role;
       if (!isDemo()) {
         state.phase3Dashboard = await gatewayFetch(`/api/v1/phase3/dashboards/${encodeURIComponent(role)}`);
@@ -7818,8 +7818,8 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'yt-comments') {
-      const accountId = el.dataset.account;
-      const videoId = el.dataset.video;
+      const accountId = btn.dataset.account;
+      const videoId = btn.dataset.video;
       if (!accountId || !videoId) return;
       const [commentsRes, analyticsRes] = await Promise.allSettled([
         gatewayFetch(`/api/v1/insights/youtube/${encodeURIComponent(accountId)}/${encodeURIComponent(videoId)}/comments`),
@@ -7854,8 +7854,8 @@ async function handleAction(btn) {
       return;
     }
     if (act === 'yt-reply') {
-      const accountId = el.dataset.account;
-      const parentId = el.dataset.parent;
+      const accountId = btn.dataset.account;
+      const parentId = btn.dataset.parent;
       const input = document.querySelector(`[data-yt-reply-input="${CSS.escape(parentId)}"]`);
       const text = input?.value?.trim();
       if (!text) return toast('Enter a reply first', 'error');
