@@ -197,6 +197,7 @@ class Campaign(Base):
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
     brands_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     channels_json: Mapped[list] = mapped_column(JSON, nullable=False, default=lambda: ["instagram"])
+    attribution_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
@@ -792,4 +793,122 @@ class AssistantInteraction(Base):
     payload_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     generation_source: Mapped[str] = mapped_column(String(48), nullable=False, default="brand_intelligence_engine")
     estimated_tokens: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class Offer(Base):
+    """Step 1: Product, Gurukul Program, or Startup Venture offer definition."""
+
+    __tablename__ = "offers"
+    __table_args__ = (
+        Index("ix_offers_user_id", "user_id"),
+        Index("ix_offers_workspace_id", "workspace_id"),
+        Index("ix_offers_brand_id", "brand_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("ofr"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(180), nullable=False)
+    category: Mapped[str] = mapped_column(String(48), nullable=False, default="physical_product")
+    customer_mode: Mapped[str] = mapped_column(String(24), nullable=False, default="both")
+    kpi_focus: Mapped[str] = mapped_column(String(48), nullable=False, default="see_yuj")
+    config_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    is_validated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow)
+
+
+class Persona(Base):
+    """Step 2: Audience persona, locale/language, and lifecycle journey rules."""
+
+    __tablename__ = "personas"
+    __table_args__ = (
+        Index("ix_personas_user_id", "user_id"),
+        Index("ix_personas_workspace_id", "workspace_id"),
+        Index("ix_personas_offer_id", "offer_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("prs"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    brand_id: Mapped[Optional[str]] = mapped_column(ForeignKey("brands.id", ondelete="SET NULL"), nullable=True)
+    offer_id: Mapped[Optional[str]] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"), nullable=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    segment_type: Mapped[str] = mapped_column(String(32), nullable=False, default="b2c")
+    language: Mapped[str] = mapped_column(String(24), nullable=False, default="en")
+    rules_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    journey_stages_json: Mapped[list] = mapped_column(JSON, nullable=False, default=lambda: ["visitor", "lead", "qualified", "customer", "active", "retention"])
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class EventLog(Base):
+    """Step 6: Append-only idempotent event sourcing backbone."""
+
+    __tablename__ = "event_logs"
+    __table_args__ = (
+        UniqueConstraint("user_id", "idempotency_key", name="uq_event_logs_user_idempotency"),
+        Index("ix_event_logs_workspace_type", "workspace_id", "event_type"),
+        Index("ix_event_logs_status", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("evt"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_domain: Mapped[str] = mapped_column(String(48), nullable=False, default="step_6")
+    entity_type: Mapped[Optional[str]] = mapped_column(String(48), nullable=True)
+    entity_id: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    payload_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="recorded")
+    retry_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    last_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+    dispatched_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class EventSubscription(Base):
+    """Step 6: Domain subscriptions for bidirectional event routing."""
+
+    __tablename__ = "event_subscriptions"
+    __table_args__ = (
+        Index("ix_event_subs_workspace_type", "workspace_id", "event_type"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("sub"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    event_type: Mapped[str] = mapped_column(String(64), nullable=False)
+    target_domain: Mapped[str] = mapped_column(String(48), nullable=False)
+    handler_name: Mapped[str] = mapped_column(String(96), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
+
+
+class FieldLeadCapture(Base):
+    """Step 6 + Step 15: Consent-gated offline/QR/field lead capture."""
+
+    __tablename__ = "field_lead_captures"
+    __table_args__ = (
+        Index("ix_field_leads_workspace_id", "workspace_id"),
+        Index("ix_field_leads_attribution_code", "attribution_code"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True, default=lambda: _id("fld"))
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    workspace_id: Mapped[Optional[str]] = mapped_column(ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
+    campaign_id: Mapped[Optional[str]] = mapped_column(ForeignKey("campaigns.id", ondelete="SET NULL"), nullable=True)
+    attribution_code: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    offer_id: Mapped[Optional[str]] = mapped_column(ForeignKey("offers.id", ondelete="SET NULL"), nullable=True)
+    persona_id: Mapped[Optional[str]] = mapped_column(ForeignKey("personas.id", ondelete="SET NULL"), nullable=True)
+    full_name: Mapped[str] = mapped_column(String(160), nullable=False)
+    phone_or_email: Mapped[str] = mapped_column(String(180), nullable=False)
+    account_type: Mapped[str] = mapped_column(String(32), nullable=False, default="individual")
+    source_channel: Mapped[str] = mapped_column(String(48), nullable=False, default="qr_scan")
+    consent_granted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    consent_text: Mapped[str] = mapped_column(String(300), nullable=False, default="User consented to YUJ outreach")
+    event_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)

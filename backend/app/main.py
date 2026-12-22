@@ -20,6 +20,7 @@ from app.routers import (
     billing,
     campaigns,
     creative,
+    ecosystem,
     health,
     insights,
     intelligence,
@@ -37,6 +38,7 @@ from app.services.approval_service import ApprovalService
 from app.services.billing_service import BillingService
 from app.services.compliance_service import ComplianceService
 from app.services.creative_studio import CreativeStudioService
+from app.services.event_bus_service import EcosystemService
 from app.services.instagram_insights import InstagramInsightsService
 from app.services.instagram_oauth import InstagramOAuthService
 from app.services.instagram_publishing import InstagramPublishingService
@@ -159,6 +161,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     app.state.intelligence = intelligence_service
     app.state.intelligence_auto = intelligence_auto_service
     app.state.creative = creative_service
+    app.state.ecosystem = EcosystemService(db)
     app.state.outbound_transport = None
 
     @app.middleware("http")
@@ -254,6 +257,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     app.include_router(insights.router)
     app.include_router(intelligence.router)
     app.include_router(creative.router)
+    app.include_router(ecosystem.router)
     app.include_router(webhooks.router)
     app.include_router(proxy.router)
 
