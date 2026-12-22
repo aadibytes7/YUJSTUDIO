@@ -9,6 +9,7 @@ import pytest
 from app.services.native_publish import (
     NativePublishError,
     fetch_youtube_analytics,
+    fetch_youtube_channel_outliers,
     list_youtube_comments,
     publish_youtube,
     reply_youtube_comment,
@@ -261,3 +262,26 @@ async def test_youtube_comments_reply_and_analytics():
         assert stats["shares"] == 15
         assert stats["subscribersGained"] == 12
         assert stats["averageViewPercentage"] == 84.5
+
+
+@pytest.mark.asyncio
+async def test_youtube_channel_outliers_and_hooks():
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/youtube/v3/channels":
+            return httpx.Response(200, json={"items": [{"id": "ch_9", "snippet": {"title": "Test Creator"}, "contentDetails": {"relatedPlaylists": {"uploads": "UU_9"}}, "statistics": {"subscriberCount": "5000"}}]})
+        if req.url.path == "/youtube/v3/playlistItems":
+            return httpx.Response(200, json={"items": [{"contentDetails": {"videoId": "v1"}}, {"contentDetails": {"videoId": "v2"}}, {"contentDetails": {"videoId": "v3"}}]})
+        if req.url.path == "/youtube/v3/videos":
+            return httpx.Response(200, json={"items": [
+                {"id": "v1", "snippet": {"title": "Normal Video", "publishedAt": "2026-12-01T00:00:00Z"}, "statistics": {"viewCount": "1000", "likeCount": "40", "commentCount": "5"}, "contentDetails": {"duration": "PT45S"}},
+                {"id": "v2", "snippet": {"title": "Another Normal", "publishedAt": "2026-12-02T00:00:00Z"}, "statistics": {"viewCount": "1200", "likeCount": "50", "commentCount": "6"}, "contentDetails": {"duration": "PT40S"}},
+                {"id": "v3", "snippet": {"title": "Viral Hook Short!", "publishedAt": "2026-12-03T00:00:00Z"}, "statistics": {"viewCount": "6000", "likeCount": "400", "commentCount": "30"}, "contentDetails": {"duration": "PT35S"}},
+            ]})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        res = await fetch_youtube_channel_outliers(client, "@testcreator", api_key="yt_key")
+        assert res["median_views"] == 1200
+        assert res["outliers"][0]["id"] == "v3"
+        assert res["outliers"][0]["multiplier"] == 5.0
+        assert "Viral Hook Short!" in res["hooks"]

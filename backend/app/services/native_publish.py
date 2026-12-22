@@ -332,3 +332,110 @@ async def fetch_youtube_analytics(client, token: str, video_id: str, since_date:
     rows = data.get("rows") or []
     row = rows[0] if rows else []
     return {h.get("name"): (row[i] if i < len(row) else 0) for i, h in enumerate(headers_list) if h.get("name")}
+
+
+def _parse_iso_duration_seconds(iso: str) -> int:
+    import re
+    m = re.match(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", iso or "")
+    if not m:
+        return 0
+    return int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + int(m.group(3) or 0)
+
+
+async def fetch_youtube_channel_outliers(
+    client,
+    handle: str,
+    *,
+    token: str | None = None,
+    api_key: str | None = None,
+    max_videos: int = 30,
+) -> dict:
+    """Scan a YouTube @handle's recent uploads, compute median views, and extract >=3x viral outliers + hooks."""
+    if not token and not api_key:
+        raise NativePublishError("MISSING_YT_AUTH", "Connect a YouTube account or set YT_API_KEY to scan channels")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    auth_params = {} if token else {"key": api_key}
+
+    clean_handle = handle.strip().lstrip("@")
+    ch_resp = await client.get(
+        "https://www.googleapis.com/youtube/v3/channels",
+        params={"part": "snippet,contentDetails,statistics", "forHandle": clean_handle, **auth_params},
+        headers=headers,
+    )
+    ch_data = _json(ch_resp, "YouTube channel lookup")
+    items = ch_data.get("items") or []
+    if not items:
+        raise NativePublishError("CHANNEL_NOT_FOUND", f"YouTube channel '@{clean_handle}' not found")
+    ch = items[0]
+    uploads_id = ((ch.get("contentDetails") or {}).get("relatedPlaylists") or {}).get("uploads")
+    if not uploads_id:
+        raise NativePublishError("NO_UPLOADS_PLAYLIST", f"Channel '@{clean_handle}' has no uploads playlist")
+
+    pl_resp = await client.get(
+        "https://www.googleapis.com/youtube/v3/playlistItems",
+        params={"part": "contentDetails", "playlistId": uploads_id, "maxResults": min(max(1, max_videos), 50), **auth_params},
+        headers=headers,
+    )
+    pl_data = _json(pl_resp, "YouTube playlist lookup")
+    video_ids = [
+        (it.get("contentDetails") or {}).get("videoId")
+        for it in (pl_data.get("items") or [])
+        if (it.get("contentDetails") or {}).get("videoId")
+    ]
+    if not video_ids:
+        return {"channel": {"id": ch.get("id"), "title": (ch.get("snippet") or {}).get("title"), "handle": f"@{clean_handle}"}, "median_views": 0, "outliers": [], "hooks": []}
+
+    v_resp = await client.get(
+        "https://www.googleapis.com/youtube/v3/videos",
+        params={"part": "snippet,statistics,contentDetails", "id": ",".join(video_ids[:50]), **auth_params},
+        headers=headers,
+    )
+    v_data = _json(v_resp, "YouTube video stats lookup")
+    videos = []
+    for v in (v_data.get("items") or []):
+        snip = v.get("snippet") or {}
+        st = v.get("statistics") or {}
+        dur = _parse_iso_duration_seconds((v.get("contentDetails") or {}).get("duration", ""))
+        views = int(st.get("viewCount") or 0)
+        likes = int(st.get("likeCount") or 0)
+        comments = int(st.get("commentCount") or 0)
+        title = snip.get("title", "")
+        desc_first = (snip.get("description") or "").splitlines()[0][:140] if snip.get("description") else ""
+        videos.append({
+            "id": v.get("id"),
+            "title": title,
+            "hook": title or desc_first,
+            "published_at": snip.get("publishedAt"),
+            "seconds": dur,
+            "views": views,
+            "likes": likes,
+            "comments": comments,
+            "url": f"https://www.youtube.com/watch?v={v.get('id')}",
+        })
+
+    sorted_views = sorted(v["views"] for v in videos)
+    mid = len(sorted_views) // 2
+    median = sorted_views[mid] if sorted_views else 0
+    outliers = []
+    for v in videos:
+        mult = round(v["views"] / median, 2) if median > 0 else (1.0 if v["views"] > 0 else 0.0)
+        if median > 0 and mult >= 3.0:
+            outliers.append({**v, "multiplier": mult})
+    if not outliers:
+        outliers = [{**v, "multiplier": (round(v["views"] / median, 2) if median > 0 else 1.0)} for v in sorted(videos, key=lambda x: x["views"], reverse=True)[:3]]
+    else:
+        outliers.sort(key=lambda x: x["multiplier"], reverse=True)
+
+    hooks = [o["hook"] for o in outliers if o.get("hook")][:10]
+    return {
+        "channel": {
+            "id": ch.get("id"),
+            "title": (ch.get("snippet") or {}).get("title"),
+            "handle": f"@{clean_handle}",
+            "subscribers": int((ch.get("statistics") or {}).get("subscriberCount") or 0),
+        },
+        "videos_scanned": len(videos),
+        "median_views": median,
+        "outliers": outliers[:10],
+        "hooks": hooks,
+    }

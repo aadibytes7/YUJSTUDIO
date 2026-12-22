@@ -25,6 +25,7 @@ from app.services.notification_service import NotificationService
 from app.services.native_publish import (
     NativePublishError,
     fetch_youtube_analytics,
+    fetch_youtube_channel_outliers,
     list_youtube_comments,
     publish_facebook,
     publish_linkedin,
@@ -825,3 +826,15 @@ class MultiPlatformInsightsService:
     async def post_youtube_comment_reply(self, access_token: str, parent_id: str, text: str) -> dict[str, Any]:
         async with self._client() as client:
             return await reply_youtube_comment(client, access_token, parent_id, text)
+
+    async def get_youtube_channel_outliers(
+        self, handle: str, *, access_token: str | None = None, max_videos: int = 30
+    ) -> dict[str, Any]:
+        async with self._client() as client:
+            return await fetch_youtube_channel_outliers(
+                client,
+                handle,
+                token=access_token,
+                api_key=self.config.youtube_api_key or None,
+                max_videos=max_videos,
+            )

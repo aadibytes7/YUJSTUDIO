@@ -257,6 +257,7 @@ const state = {
   phase3AbResult: null,
   ecosystemDlq: [],
   ecosystemCircuits: [],
+  ytOutliersResult: null,
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -5122,6 +5123,40 @@ function renderIntelligence() {
         </div>
       </section>
     </div>
+
+    <section class="panel panel-pad" style="margin-top:20px;">
+      <div class="panel-head">
+        <div>
+          <h2>YouTube @handle Outlier Scanner &amp; Winning Hook Bank</h2>
+          <p>Scan recent uploads via YouTube Data API to find 3x+ median viral Shorts and extract proven opening hooks</p>
+        </div>
+      </div>
+      <form id="ytOutlierForm" data-brand-id="${e(brand.id)}" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+        <input type="text" name="handle" placeholder="@channelhandle (e.g. @GoogleDevelopers)" required style="flex:1; min-width:220px;" />
+        <button type="submit" class="btn btn-primary btn-sm">Scan Outliers</button>
+      </form>
+      ${state.ytOutliersResult ? `
+        <div class="muted" style="font-size:12.5px; margin-bottom:10px;">
+          Channel: <strong>${e(state.ytOutliersResult.channel?.title || state.ytOutliersResult.channel?.handle)}</strong> · Scanned: ${e(state.ytOutliersResult.videos_scanned)} · Median Views: ${formatNumber(state.ytOutliersResult.median_views)}
+        </div>
+        ${(state.ytOutliersResult.hooks || []).length ? `
+          <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:12px;">
+            ${state.ytOutliersResult.hooks.map(h => `<span class="tag">${e(h)}</span>`).join('')}
+          </div>
+        ` : ''}
+        <div class="stack-list">
+          ${(state.ytOutliersResult.outliers || []).map(v => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(v.title)}</strong>
+                <div class="muted" style="font-size:12px;">${formatNumber(v.views)} views · ${formatNumber(v.likes)} likes · <a href="${e(v.url)}" target="_blank" rel="noopener noreferrer">Watch ↗</a></div>
+              </div>
+              <span class="tag good">${e(v.multiplier)}x outlier</span>
+            </div>
+          `).join('')}
+        </div>
+      ` : '<p class="muted">Enter a YouTube @handle above to extract viral outliers and hooks.</p>'}
+    </section>
   `;
 }
 
@@ -7843,14 +7878,29 @@ async function handleAction(btn) {
                 ${c.my_reply ? '<span class="tag good">Replied</span>' : `<span class="tag">${e(c.replies || 0)} replies</span>`}
               </div>
               <p style="margin:6px 0 8px; font-size:13px;">${e(c.text)}</p>
-              <div style="display:flex; gap:8px;">
-                <input type="text" class="ig-new-brand-input" style="flex:1; min-width:0;" placeholder="Write a reply..." data-yt-reply-input="${e(c.id)}" />
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <input type="text" class="ig-new-brand-input" style="flex:1; min-width:160px;" placeholder="Write a reply..." data-yt-reply-input="${e(c.id)}" />
+                <button type="button" class="btn btn-sm btn-subtle" data-action="yt-suggest-reply" data-account="${e(accountId)}" data-video="${e(videoId)}" data-parent="${e(c.id)}" data-comment="${e(c.text)}">AI Suggest Reply</button>
                 <button type="button" class="btn btn-sm btn-primary" data-action="yt-reply" data-account="${e(accountId)}" data-parent="${e(c.id)}">Reply</button>
               </div>
             </div>
           `).join('')
         : '<p class="muted">No comments found on this video yet.</p>';
       openModal('YouTube Comments & Analytics', `${statsRow}${commentsHtml}`);
+      return;
+    }
+    if (act === 'yt-suggest-reply') {
+      const accountId = btn.dataset.account;
+      const videoId = btn.dataset.video;
+      const parentId = btn.dataset.parent;
+      const commentText = btn.dataset.comment || '';
+      const res = await gatewayFetch(`/api/v1/insights/youtube/${encodeURIComponent(accountId)}/${encodeURIComponent(videoId)}/suggest-reply`, {
+        method: 'POST',
+        body: JSON.stringify({ comment_text: commentText }),
+      });
+      const input = document.querySelector(`[data-yt-reply-input="${CSS.escape(parentId)}"]`);
+      if (input && res?.suggested_reply) input.value = res.suggested_reply;
+      toast('AI reply suggestion inserted.');
       return;
     }
     if (act === 'yt-reply') {
@@ -8624,6 +8674,17 @@ async function handleForm(form) {
       state.phase2Lifecycle = [created, ...(state.phase2Lifecycle || [])];
       render();
       toast('Lifecycle entity created.');
+      return;
+    }
+    if (form.id === 'ytOutlierForm') {
+      const brandId = form.dataset.brandId || null;
+      const res = await gatewayFetch('/api/v1/insights/youtube/competitor-outliers', {
+        method: 'POST',
+        body: JSON.stringify({ handle: obj.handle, brand_id: brandId }),
+      });
+      state.ytOutliersResult = res;
+      await refreshAll(true);
+      toast(`Scanned ${res.videos_scanned || 0} videos from ${res.channel?.handle || obj.handle}.`);
       return;
     }
     if (form.id === 'p3ChatbotForm') {
