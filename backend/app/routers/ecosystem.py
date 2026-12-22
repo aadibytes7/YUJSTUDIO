@@ -181,3 +181,23 @@ async def capture_field_lead(request: Request, payload: FieldLeadCaptureIn):
 async def list_field_leads(request: Request):
     ctx = request.app.state.auth.require_session(request, write=False)
     return request.app.state.ecosystem.list_field_leads(user_id=ctx.user_id, workspace_id=ctx.workspace_id)
+
+
+@router.get("/dlq")
+async def list_dlq_events(request: Request):
+    ctx = request.app.state.auth.require_session(request, write=False)
+    return request.app.state.ecosystem.list_dead_letter_events(user_id=ctx.user_id, workspace_id=ctx.workspace_id)
+
+
+@router.post("/dlq/{event_id}/replay")
+async def replay_dlq_event(request: Request, event_id: str):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    return request.app.state.ecosystem.replay_dead_letter_event(
+        user_id=ctx.user_id, workspace_id=ctx.workspace_id, event_id=event_id
+    )
+
+
+@router.get("/circuit-breakers")
+async def get_circuit_breakers(request: Request):
+    request.app.state.auth.require_session(request, write=False)
+    return {"circuits": request.app.state.ecosystem.circuit_breakers.snapshot()}
