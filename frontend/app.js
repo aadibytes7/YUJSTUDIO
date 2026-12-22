@@ -246,6 +246,10 @@ const state = {
   ecosystemEvents: [],
   ecosystemFieldLeads: [],
   ecosystemCampaignAttr: null,
+  phase2Crm: [],
+  phase2Tasks: [],
+  phase2Handoffs: [],
+  phase2Lifecycle: [],
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -1343,6 +1347,10 @@ async function refreshAll(quiet = false) {
             ecoPersonasRes,
             ecoEventsRes,
             ecoFieldLeadsRes,
+            p2CrmRes,
+            p2TasksRes,
+            p2HandoffsRes,
+            p2LifecycleRes,
           ] = await Promise.allSettled([
             optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
             optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
@@ -1360,6 +1368,10 @@ async function refreshAll(quiet = false) {
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/personas'), [], 'ecosystem/personas') : Promise.resolve([]),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/events?limit=50'), [], 'ecosystem/events') : Promise.resolve([]),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/field-capture'), [], 'ecosystem/field-capture') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/crm'), [], 'operations-os/crm') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/field-tasks'), [], 'operations-os/field-tasks') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/handoffs/sales-pro'), [], 'operations-os/handoffs') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/lifecycle'), [], 'operations-os/lifecycle') : Promise.resolve([]),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
@@ -1395,6 +1407,10 @@ async function refreshAll(quiet = false) {
           if (ecoPersonasRes.status === 'fulfilled' && Array.isArray(ecoPersonasRes.value)) state.ecosystemPersonas = ecoPersonasRes.value;
           if (ecoEventsRes.status === 'fulfilled' && Array.isArray(ecoEventsRes.value)) state.ecosystemEvents = ecoEventsRes.value;
           if (ecoFieldLeadsRes.status === 'fulfilled' && Array.isArray(ecoFieldLeadsRes.value)) state.ecosystemFieldLeads = ecoFieldLeadsRes.value;
+          if (p2CrmRes.status === 'fulfilled' && Array.isArray(p2CrmRes.value)) state.phase2Crm = p2CrmRes.value;
+          if (p2TasksRes.status === 'fulfilled' && Array.isArray(p2TasksRes.value)) state.phase2Tasks = p2TasksRes.value;
+          if (p2HandoffsRes.status === 'fulfilled' && Array.isArray(p2HandoffsRes.value)) state.phase2Handoffs = p2HandoffsRes.value;
+          if (p2LifecycleRes.status === 'fulfilled' && Array.isArray(p2LifecycleRes.value)) state.phase2Lifecycle = p2LifecycleRes.value;
           await resolveMedia();
           state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
           render();
@@ -5256,6 +5272,73 @@ function renderEcosystem() {
         </div>
       ` : '<p class="muted">No events recorded yet. Validate an offer or capture a field lead to emit events.</p>'}
     </section>
+
+    <div class="grid-2" style="gap:16px; margin-top:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>6. Step 9 &amp; 10: CRM &amp; Sales Pro Handoff</h3>
+          <span class="tag">${(state.phase2Crm || []).length} records · ${(state.phase2Handoffs || []).length} handoffs</span>
+        </div>
+        <form id="p2CrmForm" class="form-stack" style="margin-bottom:12px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="full_name" placeholder="Lead / Partner Name" required />
+            <input type="text" name="phone_or_email" placeholder="Phone or Email" required />
+            <select name="account_type">
+              <option value="b2c">B2C Consumer</option>
+              <option value="b2b">B2B Partner (Retailer/Distributor)</option>
+              <option value="startup_mentor">Startup / Mentor</option>
+            </select>
+            <input type="number" name="lead_score" value="75" min="0" max="100" placeholder="Score (0-100)" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Add CRM Record</button>
+        </form>
+        <div class="stack-list">
+          ${(state.phase2Crm || []).length ? state.phase2Crm.map(r => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(r.full_name)}</strong>
+                <div class="muted" style="font-size:12px;">${e(r.account_type)} · stage: ${e(r.stage)} · score: ${e(r.lead_score)}</div>
+              </div>
+              <button type="button" class="btn btn-sm btn-subtle" data-act="p2-handoff" data-id="${e(r.id)}">Handoff to Sales Pro</button>
+            </div>
+          `).join('') : '<p class="muted">No CRM records yet.</p>'}
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>7. Step 11: Entity Lifecycle Engine</h3>
+          <span class="tag">${(state.phase2Lifecycle || []).length} entities</span>
+        </div>
+        <form id="p2LifecycleForm" class="form-stack" style="margin-bottom:12px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="name" placeholder="Batch / Startup / Product Name" required />
+            <select name="template_type">
+              <option value="gurukul_batch">Gurukul Batch</option>
+              <option value="startup_venture">Startup Venture</option>
+              <option value="product_stock">Product Stock Ledger</option>
+            </select>
+            <input type="number" name="capacity_limit" value="30" min="1" placeholder="Capacity / Limit" />
+            <input type="number" name="current_count" value="0" min="0" placeholder="Initial Count / Stock" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Create Lifecycle Entity</button>
+        </form>
+        <div class="stack-list">
+          ${(state.phase2Lifecycle || []).length ? state.phase2Lifecycle.map(ent => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(ent.name)}</strong>
+                <div class="muted" style="font-size:12px;">${e(ent.template_type)} · stage: ${e(ent.stage)} · count: ${e(ent.current_count)}${ent.capacity_limit ? '/' + e(ent.capacity_limit) : ''}</div>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center;">
+                ${ent.ads_paused ? '<span class="tag warn">Ads Paused</span>' : ''}
+                ${ent.template_type === 'gurukul_batch' ? `<button type="button" class="btn btn-sm btn-subtle" data-act="p2-enroll" data-id="${e(ent.id)}">+1 Seat</button>` : ''}
+              </div>
+            </div>
+          `).join('') : '<p class="muted">No lifecycle entities yet.</p>'}
+        </div>
+      </section>
+    </div>
   `;
 }
 
@@ -7485,6 +7568,26 @@ async function handleAction(btn) {
       toast('Campaign QR attribution generated.');
       return;
     }
+    if (act === 'p2-handoff') {
+      const h = await gatewayFetch('/api/v1/operations-os/handoffs/sales-pro', {
+        method: 'POST',
+        body: JSON.stringify({ crm_record_id: id, delivery_mode: 'realtime' }),
+      });
+      state.phase2Handoffs = [h, ...(state.phase2Handoffs || [])];
+      render();
+      toast('Lead handed off to Sales Pro (Appendix schema).');
+      return;
+    }
+    if (act === 'p2-enroll') {
+      const updated = await gatewayFetch(`/api/v1/operations-os/lifecycle/${encodeURIComponent(id)}/transition`, {
+        method: 'POST',
+        body: JSON.stringify({ count_delta: 1 }),
+      });
+      state.phase2Lifecycle = (state.phase2Lifecycle || []).map(x => x.id === id ? updated : x);
+      await refreshAll(true);
+      toast(updated.ads_paused ? 'Batch seats full — ads auto-paused!' : 'Enrollment seat recorded.');
+      return;
+    }
     if (act === 'yt-comments') {
       const accountId = el.dataset.account;
       const videoId = el.dataset.video;
@@ -8262,6 +8365,36 @@ async function handleForm(form) {
       state.ecosystemFieldLeads = [created, ...(state.ecosystemFieldLeads || [])];
       await refreshAll(true);
       toast('Field lead captured and field_lead.captured event emitted.');
+      return;
+    }
+    if (form.id === 'p2CrmForm') {
+      const created = await gatewayFetch('/api/v1/operations-os/crm', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: obj.full_name,
+          phone_or_email: obj.phone_or_email,
+          account_type: obj.account_type || 'b2c',
+          lead_score: Number(obj.lead_score || 50),
+        }),
+      });
+      state.phase2Crm = [created, ...(state.phase2Crm || [])];
+      await refreshAll(true);
+      toast('CRM record created and lead.created event emitted.');
+      return;
+    }
+    if (form.id === 'p2LifecycleForm') {
+      const created = await gatewayFetch('/api/v1/operations-os/lifecycle', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: obj.name,
+          template_type: obj.template_type,
+          capacity_limit: obj.capacity_limit ? Number(obj.capacity_limit) : null,
+          current_count: Number(obj.current_count || 0),
+        }),
+      });
+      state.phase2Lifecycle = [created, ...(state.phase2Lifecycle || [])];
+      render();
+      toast('Lifecycle entity created.');
       return;
     }
     if (form.id === 'requestChangesForm') {
