@@ -64,7 +64,7 @@ jobs:
           alembic history
           CURRENT_REV="$(alembic current)"
           echo "$CURRENT_REV"
-          echo "$CURRENT_REV" | grep -q "0007_publish_uniqueness (head)"
+          echo "$CURRENT_REV" | grep -q "0008_event_bus_offers_personas (head)"
       - name: Run pytest suite (SQLite + live PostgreSQL RLS + live Redis)
         env:
           PYTHONPATH: backend

@@ -103,6 +103,7 @@ class DatabaseManager:
                     ("automation_level", "INTEGER"),
                     ("automation_policy_json", "JSON" if not self.is_sqlite else "TEXT"),
                 ],
+                "campaigns": [("attribution_code", "VARCHAR(64)")],
                 "content_quality_scores": [("workspace_id", "VARCHAR(64)")],
                 "approvals": [("workspace_id", "VARCHAR(64)")],
                 "publish_attempts": [("workspace_id", "VARCHAR(64)")],
