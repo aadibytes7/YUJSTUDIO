@@ -250,6 +250,9 @@ const state = {
   phase2Tasks: [],
   phase2Handoffs: [],
   phase2Lifecycle: [],
+  phase3Chats: [],
+  phase3Budget: null,
+  phase3Dashboard: null,
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -1351,6 +1354,9 @@ async function refreshAll(quiet = false) {
             p2TasksRes,
             p2HandoffsRes,
             p2LifecycleRes,
+            p3ChatsRes,
+            p3BudgetRes,
+            p3DashRes,
           ] = await Promise.allSettled([
             optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
             optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
@@ -1372,6 +1378,9 @@ async function refreshAll(quiet = false) {
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/field-tasks'), [], 'operations-os/field-tasks') : Promise.resolve([]),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/handoffs/sales-pro'), [], 'operations-os/handoffs') : Promise.resolve([]),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/lifecycle'), [], 'operations-os/lifecycle') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/chatbot/conversations'), [], 'phase3/chatbot') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/cost-budget'), null, 'phase3/cost-budget') : Promise.resolve(null),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/dashboards/marketing'), null, 'phase3/dashboards') : Promise.resolve(null),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
@@ -1411,6 +1420,9 @@ async function refreshAll(quiet = false) {
           if (p2TasksRes.status === 'fulfilled' && Array.isArray(p2TasksRes.value)) state.phase2Tasks = p2TasksRes.value;
           if (p2HandoffsRes.status === 'fulfilled' && Array.isArray(p2HandoffsRes.value)) state.phase2Handoffs = p2HandoffsRes.value;
           if (p2LifecycleRes.status === 'fulfilled' && Array.isArray(p2LifecycleRes.value)) state.phase2Lifecycle = p2LifecycleRes.value;
+          if (p3ChatsRes.status === 'fulfilled' && Array.isArray(p3ChatsRes.value)) state.phase3Chats = p3ChatsRes.value;
+          if (p3BudgetRes.status === 'fulfilled' && p3BudgetRes.value) state.phase3Budget = p3BudgetRes.value;
+          if (p3DashRes.status === 'fulfilled' && p3DashRes.value) state.phase3Dashboard = p3DashRes.value;
           await resolveMedia();
           state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
           render();
@@ -5339,6 +5351,62 @@ function renderEcosystem() {
         </div>
       </section>
     </div>
+
+    <div class="grid-2" style="gap:16px; margin-top:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>8. Step 8: AI Chatbot &amp; Store Locator</h3>
+          <span class="tag">${(state.phase3Chats || []).length} turns</span>
+        </div>
+        <form id="p3ChatbotForm" class="form-stack" style="margin-bottom:12px;">
+          <div style="display:grid; grid-template-columns:1fr 140px; gap:8px;">
+            <input type="text" name="message_text" placeholder="Ask e.g. 'Where is nearest dealer in Delhi?' or 'Counselling help'" required />
+            <select name="channel">
+              <option value="whatsapp">WhatsApp</option>
+              <option value="instagram_dm">Instagram DM</option>
+              <option value="web">Web</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Simulate Inbound Message</button>
+        </form>
+        <div class="stack-list">
+          ${(state.phase3Chats || []).slice(0, 5).map(c => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(c.detected_intent)} (${Math.round((c.confidence_score || 0) * 100)}%)</strong>
+                <div class="muted" style="font-size:12px;">User: ${e(c.message_text)}</div>
+                <div style="font-size:12.5px; margin-top:4px;">Bot (${e(c.model_used)}): ${e(c.reply_text)}</div>
+              </div>
+              ${c.handoff_required ? '<span class="tag warn">Human Handoff</span>' : '<span class="tag good">Auto-Replied</span>'}
+            </div>
+          `).join('') || '<p class="muted">No chatbot messages yet.</p>'}
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>9. Step 13 &amp; Guardrails: Role Dashboards &amp; Cost Budget</h3>
+          ${state.phase3Budget ? `<span class="tag ${state.phase3Budget.hard_limit_fallback_active ? 'warn' : 'good'}">${e(state.phase3Budget.active_model)}</span>` : ''}
+        </div>
+        ${state.phase3Dashboard ? `
+          <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:8px; margin-bottom:12px;">
+            <div class="stat-card"><span class="muted">QR Attributed</span><strong>${e(state.phase3Dashboard.marketing?.offline_qr_attributed_leads ?? 0)}</strong></div>
+            <div class="stat-card"><span class="muted">D2C Revenue</span><strong>₹${e(state.phase3Dashboard.sales?.d2c_revenue_inr ?? 0)}</strong></div>
+            <div class="stat-card"><span class="muted">Sales Pro Sent</span><strong>${e(state.phase3Dashboard.sales?.sales_pro_handoffs_sent ?? 0)}</strong></div>
+            <div class="stat-card"><span class="muted">Tasks Escalated</span><strong>${e(state.phase3Dashboard.field_team?.tasks_escalated ?? 0)}</strong></div>
+          </div>
+        ` : ''}
+        ${state.phase3Budget ? `
+          <div class="setting-row">
+            <div>
+              <strong>Monthly AI/API Budget</strong>
+              <div class="muted" style="font-size:12px;">Spent ₹${e(state.phase3Budget.spent_inr)} / ₹${e(state.phase3Budget.monthly_budget_inr)} (${e(state.phase3Budget.utilization_pct)}%)</div>
+            </div>
+            <span class="tag ${state.phase3Budget.soft_alert_triggered ? 'warn' : 'good'}">${state.phase3Budget.hard_limit_fallback_active ? 'Fallback Active' : (state.phase3Budget.soft_alert_triggered ? '80%+ Alert' : 'Healthy')}</span>
+          </div>
+        ` : ''}
+      </section>
+    </div>
   `;
 }
 
@@ -8395,6 +8463,19 @@ async function handleForm(form) {
       state.phase2Lifecycle = [created, ...(state.phase2Lifecycle || [])];
       render();
       toast('Lifecycle entity created.');
+      return;
+    }
+    if (form.id === 'p3ChatbotForm') {
+      const res = await gatewayFetch('/api/v1/phase3/chatbot/message', {
+        method: 'POST',
+        body: JSON.stringify({
+          message_text: obj.message_text,
+          channel: obj.channel || 'whatsapp',
+        }),
+      });
+      state.phase3Chats = [res, ...(state.phase3Chats || [])];
+      await refreshAll(true);
+      toast(res.handoff_required ? 'Low confidence / sensitive topic — flagged for human handoff.' : 'Chatbot replied.');
       return;
     }
     if (form.id === 'requestChangesForm') {
