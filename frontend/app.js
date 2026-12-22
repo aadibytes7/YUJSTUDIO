@@ -241,6 +241,11 @@ const state = {
   notificationPrefs: null,
   auditData: null,
   privacySettings: null,
+  ecosystemOffers: [],
+  ecosystemPersonas: [],
+  ecosystemEvents: [],
+  ecosystemFieldLeads: [],
+  ecosystemCampaignAttr: null,
   lastCreatedInvite: null,
   lastCreatedReviewLink: null,
   alertCount: 0,
@@ -1334,6 +1339,10 @@ async function refreshAll(quiet = false) {
             monRes,
             creativeRes,
             rendererRes,
+            ecoOffersRes,
+            ecoPersonasRes,
+            ecoEventsRes,
+            ecoFieldLeadsRes,
           ] = await Promise.allSettled([
             optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
             optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
@@ -1347,6 +1356,10 @@ async function refreshAll(quiet = false) {
             optionalRead(() => gatewayFetch('/api/v1/admin/monitoring'), null, 'admin/monitoring'),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/creative/status'), null, 'creative/status') : Promise.resolve(null),
             env.rendererConfigured ? optionalRead(() => gatewayFetch('/api/renderer/v1/capabilities'), null, 'renderer/capabilities') : Promise.resolve(null),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/offers'), [], 'ecosystem/offers') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/personas'), [], 'ecosystem/personas') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/events?limit=50'), [], 'ecosystem/events') : Promise.resolve([]),
+            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/field-capture'), [], 'ecosystem/field-capture') : Promise.resolve([]),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
@@ -1378,6 +1391,10 @@ async function refreshAll(quiet = false) {
           }
           if (creativeRes.status === 'fulfilled' && creativeRes.value) state.creativeCapabilities = creativeRes.value;
           if (rendererRes.status === 'fulfilled' && rendererRes.value) state.renderer = rendererRes.value;
+          if (ecoOffersRes.status === 'fulfilled' && Array.isArray(ecoOffersRes.value)) state.ecosystemOffers = ecoOffersRes.value;
+          if (ecoPersonasRes.status === 'fulfilled' && Array.isArray(ecoPersonasRes.value)) state.ecosystemPersonas = ecoPersonasRes.value;
+          if (ecoEventsRes.status === 'fulfilled' && Array.isArray(ecoEventsRes.value)) state.ecosystemEvents = ecoEventsRes.value;
+          if (ecoFieldLeadsRes.status === 'fulfilled' && Array.isArray(ecoFieldLeadsRes.value)) state.ecosystemFieldLeads = ecoFieldLeadsRes.value;
           await resolveMedia();
           state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
           render();
@@ -2002,6 +2019,7 @@ function render() {
     calendar: renderCalendar,
     analytics: renderAnalytics,
     intelligence: renderIntelligence,
+    ecosystem: renderEcosystem,
     operations: renderOperations,
     settings: renderSettings
   };
@@ -2015,6 +2033,7 @@ function render() {
     calendar: 'Publishing Calendar',
     analytics: 'Performance',
     intelligence: 'AI Intelligence',
+    ecosystem: 'Ecosystem & Events',
     operations: 'Pipeline Health',
     settings: 'Connections & Settings'
   };
@@ -5056,6 +5075,190 @@ function renderIntelligence() {
   `;
 }
 
+function renderEcosystem() {
+  const offers = state.ecosystemOffers || [];
+  const personas = state.ecosystemPersonas || [];
+  const events = state.ecosystemEvents || [];
+  const fieldLeads = state.ecosystemFieldLeads || [];
+  const campaigns = state.campaigns || [];
+  const attr = state.ecosystemCampaignAttr;
+
+  return `
+    <div class="page-heading">
+      <div>
+        <h1>Ecosystem &amp; Event Bus</h1>
+        <p>Phase 1 backbone: Step 1 Offers &amp; Validator, Step 2 Personas, Step 3 Offline QR Attribution, and Step 6 Consent-Gated Field Capture.</p>
+      </div>
+    </div>
+
+    <div class="grid-2" style="gap:16px; margin-bottom:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>1. Offers &amp; Config Validator</h3>
+          <span class="tag">${offers.length} offers</span>
+        </div>
+        <form id="ecoOfferForm" class="form-stack" style="margin-bottom:14px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="name" placeholder="Offer name (e.g. Crack Filler 1kg)" required />
+            <select name="category">
+              <option value="physical_product">Physical Product</option>
+              <option value="gurukul_batch">Gurukul Batch</option>
+              <option value="startup_venture">Startup Venture</option>
+              <option value="service">Service</option>
+            </select>
+            <select name="customer_mode">
+              <option value="both">B2C + B2B (Both)</option>
+              <option value="b2c">B2C (Individual)</option>
+              <option value="b2b">B2B (Retailer/Distributor)</option>
+            </select>
+            <select name="kpi_focus">
+              <option value="see_yuj">See Yuj (Awareness)</option>
+              <option value="trust_yuj">Trust Yuj (Proof)</option>
+              <option value="find_yuj">Find Yuj (Locator)</option>
+              <option value="buy_yuj">Buy Yuj (Conversion)</option>
+              <option value="talk_about_yuj">Talk About Yuj (UGC)</option>
+              <option value="recommend_yuj">Recommend Yuj (Channel)</option>
+              <option value="buy_again_yuj">Buy Again Yuj (Retention)</option>
+              <option value="track_yuj">Track Yuj (Attribution)</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Create Offer</button>
+        </form>
+        <div class="stack-list">
+          ${offers.length ? offers.map(o => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(o.name)}</strong>
+                <div class="muted" style="font-size:12px;">${e(o.category)} · ${e(o.customer_mode)} · KPI: ${e(o.kpi_focus)}</div>
+              </div>
+              <div style="display:flex; gap:8px; align-items:center;">
+                <span class="tag ${o.is_validated ? 'good' : 'warn'}">${o.is_validated ? 'Validated' : 'Draft'}</span>
+                ${!o.is_validated ? `<button type="button" class="btn btn-sm btn-subtle" data-act="eco-validate-offer" data-id="${e(o.id)}">Validate</button>` : ''}
+              </div>
+            </div>
+          `).join('') : '<p class="muted">No offers defined yet.</p>'}
+        </div>
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>2. Audience Personas &amp; Journeys</h3>
+          <span class="tag">${personas.length} personas</span>
+        </div>
+        <form id="ecoPersonaForm" class="form-stack" style="margin-bottom:14px;">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="name" placeholder="Persona (e.g. Painter / Mason)" required />
+            <select name="offer_id">
+              <option value="">Link to Offer (Optional)</option>
+              ${offers.map(o => `<option value="${e(o.id)}">${e(o.name)}</option>`).join('')}
+            </select>
+            <select name="segment_type">
+              <option value="b2c">B2C Consumer</option>
+              <option value="b2b">B2B Partner / Retailer</option>
+              <option value="gurukul">Gurukul Learner</option>
+            </select>
+            <input type="text" name="language" value="hi" placeholder="Language (en, hi)" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-sm">Add Persona</button>
+        </form>
+        <div class="stack-list">
+          ${personas.length ? personas.map(p => `
+            <div class="setting-row">
+              <div>
+                <strong>${e(p.name)}</strong>
+                <div class="muted" style="font-size:12px;">${e(p.segment_type)} · lang: ${e(p.language)}</div>
+                <div class="muted" style="font-size:11.5px;">${e((p.journey_stages || []).join(' → '))}</div>
+              </div>
+            </div>
+          `).join('') : '<p class="muted">No personas added yet. Link at least one to validate an Offer.</p>'}
+        </div>
+      </section>
+    </div>
+
+    <div class="grid-2" style="gap:16px; margin-bottom:16px;">
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>3. Campaign QR Attribution (Offline ROI)</h3>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+          <select id="ecoQrCampaignSelect" style="flex:1; min-width:180px;">
+            ${campaigns.length ? campaigns.map(c => `<option value="${e(c.id)}">${e(c.name)}</option>`).join('') : '<option value="">No campaigns yet</option>'}
+          </select>
+          <button type="button" class="btn btn-primary btn-sm" data-act="eco-campaign-qr">Generate QR</button>
+        </div>
+        ${attr ? `
+          <div style="display:flex; gap:14px; align-items:center; padding:12px; border:1px solid var(--border-subtle); border-radius:10px;">
+            <div style="width:92px; height:92px; background:#fff; padding:4px; border-radius:8px; flex-shrink:0;">${attr.qr_svg}</div>
+            <div>
+              <div><strong>Code:</strong> <code>${e(attr.attribution_code)}</code></div>
+              <div class="muted" style="font-size:12px; word-break:break-all;">${e(attr.tracking_url)}</div>
+            </div>
+          </div>
+        ` : '<p class="muted">Select a campaign and click Generate QR for Mela / Stall offline attribution.</p>'}
+      </section>
+
+      <section class="card" style="padding:18px 20px;">
+        <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+          <h3>4. Consent-Gated Field Lead Capture</h3>
+          <span class="tag">${fieldLeads.length} captured</span>
+        </div>
+        <form id="ecoFieldForm" class="form-stack">
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
+            <input type="text" name="full_name" placeholder="Full Name" required />
+            <input type="text" name="phone_or_email" placeholder="Phone or Email" required />
+            <input type="text" name="attribution_code" value="${e(attr?.attribution_code || '')}" placeholder="Attribution Code (YUJ-...)" />
+            <select name="source_channel">
+              <option value="mela">Mela / Event</option>
+              <option value="rehri_stall">Rehri Stall</option>
+              <option value="door_to_door">Door-to-Door</option>
+              <option value="qr_scan">QR Scan</option>
+              <option value="digital">Digital</option>
+            </select>
+          </div>
+          <label class="checkbox-line" style="font-size:12.5px;">
+            <input type="checkbox" name="consent_granted" value="true" required />
+            <span>Explicit user consent granted for YUJ outreach (Mandatory — Step 15)</span>
+          </label>
+          <button type="submit" class="btn btn-primary btn-sm">Capture Field Lead</button>
+        </form>
+      </section>
+    </div>
+
+    <section class="card" style="padding:18px 20px;">
+      <div class="panel-head" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+        <h3>5. Step 6 Append-Only Event Bus Log</h3>
+        <span class="tag">${events.length} events</span>
+      </div>
+      ${events.length ? `
+        <div style="overflow-x:auto;">
+          <table style="width:100%; border-collapse:collapse; font-size:13px;">
+            <thead>
+              <tr>
+                <th style="text-align:left; padding:8px;">Event Type</th>
+                <th style="text-align:left; padding:8px;">Domain</th>
+                <th style="text-align:left; padding:8px;">Status</th>
+                <th style="text-align:left; padding:8px;">Idempotency Key</th>
+                <th style="text-align:left; padding:8px;">Created</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${events.map(ev => `
+                <tr>
+                  <td style="padding:8px;"><code>${e(ev.event_type)}</code></td>
+                  <td style="padding:8px;">${e(ev.source_domain)}</td>
+                  <td style="padding:8px;"><span class="tag ${ev.status === 'dispatched' ? 'good' : ''}">${e(ev.status)}</span></td>
+                  <td style="padding:8px;" class="muted">${e(ev.idempotency_key)}</td>
+                  <td style="padding:8px;" class="muted">${e(timeLabel(ev.created_at))}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      ` : '<p class="muted">No events recorded yet. Validate an offer or capture a field lead to emit events.</p>'}
+    </section>
+  `;
+}
+
 function renderOperations() {
   const alerts = state.ops.alerts || [];
   const prod = state.ops.production || {};
@@ -7266,6 +7469,22 @@ async function handleAction(btn) {
       `);
       return;
     }
+    if (act === 'eco-validate-offer') {
+      const validated = await gatewayFetch(`/api/v1/ecosystem/offers/${encodeURIComponent(id)}/validate`, { method: 'POST', body: '{}' });
+      state.ecosystemOffers = (state.ecosystemOffers || []).map(o => o.id === id ? validated : o);
+      await refreshAll(true);
+      toast('Offer validated and offer.configured event emitted.');
+      return;
+    }
+    if (act === 'eco-campaign-qr') {
+      const sel = $('ecoQrCampaignSelect');
+      const campId = sel?.value;
+      if (!campId) return toast('Create a campaign first', 'error');
+      state.ecosystemCampaignAttr = await gatewayFetch(`/api/v1/ecosystem/campaigns/${encodeURIComponent(campId)}/attribution`);
+      render();
+      toast('Campaign QR attribution generated.');
+      return;
+    }
     if (act === 'yt-comments') {
       const accountId = el.dataset.account;
       const videoId = el.dataset.video;
@@ -7999,6 +8218,52 @@ async function handleForm(form) {
       return;
     }
 
+    if (form.id === 'ecoOfferForm') {
+      const created = await gatewayFetch('/api/v1/ecosystem/offers', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: obj.name,
+          category: obj.category,
+          customer_mode: obj.customer_mode,
+          kpi_focus: obj.kpi_focus,
+        }),
+      });
+      state.ecosystemOffers = [created, ...(state.ecosystemOffers || [])];
+      render();
+      toast('Offer created. Link a persona and click Validate.');
+      return;
+    }
+    if (form.id === 'ecoPersonaForm') {
+      const created = await gatewayFetch('/api/v1/ecosystem/personas', {
+        method: 'POST',
+        body: JSON.stringify({
+          name: obj.name,
+          offer_id: obj.offer_id || null,
+          segment_type: obj.segment_type,
+          language: obj.language || 'en',
+        }),
+      });
+      state.ecosystemPersonas = [created, ...(state.ecosystemPersonas || [])];
+      render();
+      toast('Persona added.');
+      return;
+    }
+    if (form.id === 'ecoFieldForm') {
+      const created = await gatewayFetch('/api/v1/ecosystem/field-capture', {
+        method: 'POST',
+        body: JSON.stringify({
+          full_name: obj.full_name,
+          phone_or_email: obj.phone_or_email,
+          attribution_code: obj.attribution_code || null,
+          source_channel: obj.source_channel || 'mela',
+          consent_granted: Boolean(obj.consent_granted),
+        }),
+      });
+      state.ecosystemFieldLeads = [created, ...(state.ecosystemFieldLeads || [])];
+      await refreshAll(true);
+      toast('Field lead captured and field_lead.captured event emitted.');
+      return;
+    }
     if (form.id === 'requestChangesForm') {
       const id = form.dataset?.id;
       const feedback = String(obj.comment || '').trim() || 'Changes requested by reviewer';
@@ -8578,6 +8843,7 @@ if (typeof globalThis !== 'undefined') {
     renderReviews,
     renderCalendar,
     renderAnalytics,
+    renderEcosystem,
     renderOperations,
     renderSettings
   };
