@@ -166,9 +166,71 @@ export function ensureQuickPublishDrawer() {
     statusRegion.innerHTML = renderPublishingStatus(opts);
   };
 
-  const handleFiles = (files) => {
-    selectedFiles = Array.from(files || []).slice(0, 10);
-    if (!selectedFiles.length) return;
+  const checkFileCompatibility = (file) => new Promise((resolve) => {
+    const mime = (file.type || '').toLowerCase();
+    const isImg = /^image\/(jpeg|jpg|png|webp)$/.test(mime);
+    const isVid = /^video\/(mp4|quicktime)$/.test(mime);
+    if (!isImg && !isVid) {
+      return resolve({ ok: false, error: `Unsupported file type (${file.type || file.name}). Use JPEG/PNG/WEBP images or MP4/MOV videos.` });
+    }
+    if (isImg && file.size > 8 * 1024 * 1024) {
+      return resolve({ ok: false, error: `${file.name} exceeds the 8 MB image limit.` });
+    }
+    if (isVid && file.size > 200 * 1024 * 1024) {
+      return resolve({ ok: false, error: `${file.name} exceeds the 200 MB video limit.` });
+    }
+    const url = URL.createObjectURL(file);
+    if (isImg) {
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        URL.revokeObjectURL(url);
+        if (w < 320 || h < 320) return resolve({ ok: false, error: `${file.name} (${w}x${h}) is smaller than the 320x320px minimum.` });
+        const ratio = w / h;
+        if (ratio < 0.5 || ratio > 2.0) return resolve({ ok: false, error: `${file.name} aspect ratio (${ratio.toFixed(2)}) is outside 0.5–2.0 supported for sharing.` });
+        resolve({ ok: true, warning: null });
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); resolve({ ok: false, error: `${file.name} could not be decoded as a valid image.` }); };
+      img.src = url;
+    } else {
+      const vid = document.createElement('video');
+      vid.preload = 'metadata';
+      vid.onloadedmetadata = () => {
+        const w = vid.videoWidth, h = vid.videoHeight, dur = vid.duration;
+        URL.revokeObjectURL(url);
+        if (Number.isFinite(dur) && (dur < 1 || dur > 180)) {
+          return resolve({ ok: false, error: `${file.name} duration (${dur.toFixed(1)}s) must be between 1s and 180s for Reels/Shorts.` });
+        }
+        if (w && h && (w < 320 || h < 320)) {
+          return resolve({ ok: false, error: `${file.name} resolution (${w}x${h}) is below 320x320px minimum.` });
+        }
+        const warn = Number.isFinite(dur) && dur > 90 ? `${file.name} is ${dur.toFixed(0)}s (YouTube Shorts allows up to 180s, Instagram Reels caps at 90s).` : null;
+        resolve({ ok: true, warning: warn });
+      };
+      vid.onerror = () => { URL.revokeObjectURL(url); resolve({ ok: false, error: `${file.name} uses an unsupported video codec or container.` }); };
+      vid.src = url;
+    }
+  });
+
+  const handleFiles = async (files) => {
+    const candidates = Array.from(files || []).slice(0, 10);
+    if (!candidates.length) return;
+    submitBtn.disabled = true;
+    const warnings = [];
+    for (const f of candidates) {
+      const check = await checkFileCompatibility(f);
+      if (!check.ok) {
+        selectedFiles = [];
+        previewBox.hidden = true;
+        previewBox.innerHTML = '';
+        setStatus({ stage: 'FAILED', detail: check.error });
+        return;
+      }
+      if (check.warning) warnings.push(check.warning);
+    }
+
+    selectedFiles = candidates;
+    submitBtn.disabled = false;
     if (selectedFiles.length > 1) {
       typeSelect.value = 'carousel';
     } else if (selectedFiles[0].type.startsWith('video/')) {
@@ -177,6 +239,7 @@ export function ensureQuickPublishDrawer() {
       typeSelect.value = 'image';
     }
 
+    setStatus(warnings.length ? { stage: 'IDLE', detail: warnings[0] } : { stage: 'IDLE' });
     previewBox.hidden = false;
     const first = selectedFiles[0];
     const objUrl = URL.createObjectURL(first);

@@ -6693,6 +6693,7 @@ function uploadModal() {
         <input type="file" name="file" accept="image/png,image/jpeg,image/webp" required />
         <small>Uploaded assets are stored securely by Social Studio and initialized as drafts.</small>
       </label>
+      <div id="uploadFormCompatMsg" class="notice error" hidden style="margin-bottom:8px;"></div>
 
       <label class="form-label">
         Initial Post Caption
@@ -6717,6 +6718,52 @@ function uploadModal() {
       </div>
     </form>
   `);
+  const fileEl = document.querySelector('#uploadForm input[type="file"]');
+  const msgEl = $('uploadFormCompatMsg');
+  const submitEl = document.querySelector('#uploadForm button[type="submit"]');
+  fileEl?.addEventListener('change', () => {
+    const f = fileEl.files?.[0];
+    if (!f || !msgEl) return;
+    msgEl.hidden = true;
+    if (submitEl) submitEl.disabled = false;
+    if (!/^image\/(png|jpeg|webp)$/.test(f.type)) {
+      msgEl.textContent = 'Unsupported file type. Only PNG, JPEG, and WEBP are accepted.';
+      msgEl.hidden = false;
+      if (submitEl) submitEl.disabled = true;
+      return;
+    }
+    if (f.size > 8 * 1024 * 1024) {
+      msgEl.textContent = 'Image exceeds 8MB size limit.';
+      msgEl.hidden = false;
+      if (submitEl) submitEl.disabled = true;
+      return;
+    }
+    if (typeof Image !== 'undefined' && typeof URL !== 'undefined') {
+      const url = URL.createObjectURL(f);
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth, h = img.naturalHeight;
+        URL.revokeObjectURL(url);
+        const ratio = h ? w / h : 0;
+        if (w < 320 || h < 320) {
+          msgEl.textContent = `Image (${w}x${h}) is smaller than the 320x320px minimum.`;
+          msgEl.hidden = false;
+          if (submitEl) submitEl.disabled = true;
+        } else if (ratio < 0.5 || ratio > 2.0) {
+          msgEl.textContent = `Image aspect ratio (${ratio.toFixed(2)}) must be between 0.5 and 2.0 for sharing.`;
+          msgEl.hidden = false;
+          if (submitEl) submitEl.disabled = true;
+        }
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        msgEl.textContent = 'File could not be decoded as a valid image.';
+        msgEl.hidden = false;
+        if (submitEl) submitEl.disabled = true;
+      };
+      img.src = url;
+    }
+  });
 }
 
 function bulkScheduleModal() {
