@@ -25,6 +25,22 @@ from app.security.uploads import (
 )
 
 
+def _validate_video_probe(probe: dict, dest: Path) -> None:
+    """Reject videos that violate platform sharing constraints before they enter the pipeline."""
+    codec = (probe.get("codec") or "").lower()
+    if codec and codec not in {"h264", "hevc", "vp9", "av1", "mpeg4"}:
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"Incompatible video codec '{codec}'. Use H.264/MP4 for social publishing.")
+    dur = probe.get("duration_seconds")
+    if dur is not None and (dur < 1.0 or dur > 180.0):
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"Video duration ({dur}s) must be between 1s and 180s for Reels/Shorts.")
+    w, h = probe.get("width"), probe.get("height")
+    if w is not None and h is not None and (w < 320 or h < 320):
+        dest.unlink(missing_ok=True)
+        raise HTTPException(400, f"Video resolution ({w}x{h}) is too small; minimum 320x320 required.")
+
+
 class MediaStorageService:
     def __init__(
         self,
@@ -184,6 +200,7 @@ class MediaStorageService:
             if meta.get("media_kind") == "video":
                 probe = inspect_video_with_ffprobe(dest)
                 if probe.get("ffprobe_available") and not probe.get("error"):
+                    _validate_video_probe(probe, dest)
                     meta["width"] = meta.get("width") or probe.get("width")
                     meta["height"] = meta.get("height") or probe.get("height")
                     meta["duration_seconds"] = probe.get("duration_seconds")
@@ -307,6 +324,7 @@ class MediaStorageService:
             if meta.get("media_kind") == "video":
                 probe = inspect_video_with_ffprobe(dest)
                 if probe.get("ffprobe_available") and not probe.get("error"):
+                    _validate_video_probe(probe, dest)
                     width = width or probe.get("width")
                     height = height or probe.get("height")
                     duration_seconds = duration_seconds or probe.get("duration_seconds")
