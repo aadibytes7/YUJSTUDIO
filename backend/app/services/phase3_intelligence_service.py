@@ -349,9 +349,9 @@ class Phase3IntelligenceService:
 
             d2c_revenue = sum(o.amount_inr for o in orders if o.status == "paid")
             offline_attributed = sum(1 for f in field_leads if f.attribution_code) + sum(1 for c in crm if c.attribution_code)
-            gurukul_batches = [l for l in lifecycles if l.template_type == "gurukul_batch"]
-            startups = [l for l in lifecycles if l.template_type == "startup_venture"]
-            low_stock = [l for l in lifecycles if l.template_type == "product_stock" and l.stage in ("low_stock", "out_of_stock")]
+            gurukul_batches = [item for item in lifecycles if item.template_type == "gurukul_batch"]
+            startups = [item for item in lifecycles if item.template_type == "startup_venture"]
+            low_stock = [item for item in lifecycles if item.template_type == "product_stock" and item.stage in ("low_stock", "out_of_stock")]
 
             return {
                 "role_view": role_view,
