@@ -75,7 +75,10 @@ class DatabaseManager:
                     ("approved_at", "DATETIME"),
                 ],
                 "media_assets": [("workspace_id", "VARCHAR(64)")],
-                "campaigns": [("workspace_id", "VARCHAR(64)")],
+                "campaigns": [
+                    ("workspace_id", "VARCHAR(64)"),
+                    ("attribution_code", "VARCHAR(64)"),
+                ],
                 "insights_snapshots": [
                     ("workspace_id", "VARCHAR(64)"),
                     ("brand_id", "VARCHAR(64)"),
@@ -103,7 +106,6 @@ class DatabaseManager:
                     ("automation_level", "INTEGER"),
                     ("automation_policy_json", "JSON" if not self.is_sqlite else "TEXT"),
                 ],
-                "campaigns": [("attribution_code", "VARCHAR(64)")],
                 "content_quality_scores": [("workspace_id", "VARCHAR(64)")],
                 "approvals": [("workspace_id", "VARCHAR(64)")],
                 "publish_attempts": [("workspace_id", "VARCHAR(64)")],

@@ -1,11 +1,14 @@
 """Creative production utilities: platform resizing, thumbnail generation, carousel slide rendering, and Engine15/renderer status."""
 from __future__ import annotations
 
+import base64
 import io
 import shutil
+import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import httpx
 from fastapi import HTTPException
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
@@ -36,6 +39,19 @@ def _hex_to_rgb(hex_color: str, fallback: tuple[int, int, int] = (255, 121, 61))
         except ValueError:
             pass
     return fallback
+
+
+def _scaled_font(size: int) -> ImageFont.ImageFont | ImageFont.FreeTypeFont:
+    """Return a crisp scaled font for Pillow 10+ with safe fallback."""
+    for candidate in ("DejaVuSans-Bold.ttf", "DejaVuSans.ttf", "arialbd.ttf", "arial.ttf"):
+        try:
+            return ImageFont.truetype(candidate, size=size)
+        except OSError:
+            continue
+    try:
+        return ImageFont.load_default(size=size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def _wrap_text(text: str, max_chars: int = 34) -> list[str]:
@@ -71,6 +87,8 @@ class CreativeStudioService:
             "ffmpeg_available": ffmpeg_ok,
             "ffprobe_available": ffprobe_ok,
             "ai_image_generation_configured": bool(self.config.gemini_api_key),
+            "ai_image_generation_supported": True,
+            "ai_image_providers": (["gemini", "pollinations"] if self.config.gemini_api_key else ["pollinations"]),
             "engine15_renderer_configured": bool(self.config.renderer_base_url),
             "video_rendering_supported": bool(self.config.renderer_base_url),
             "video_renderer_notice": (
@@ -125,10 +143,10 @@ class CreativeStudioService:
                 resized = ImageOps.fit(rgb, dims, method=Image.Resampling.LANCZOS)
                 if headline_overlay:
                     draw = ImageDraw.Draw(resized)
-                    bar_h = max(72, dims[1] // 6)
+                    bar_h = max(96, dims[1] // 6)
                     draw.rectangle([(0, dims[1] - bar_h), (dims[0], dims[1])], fill=(15, 22, 33))
-                    font = ImageFont.load_default()
-                    draw.text((36, dims[1] - bar_h + 24), headline_overlay[:90], fill=(245, 247, 250), font=font)
+                    font = _scaled_font(max(26, dims[0] // 28))
+                    draw.text((40, dims[1] - bar_h + max(24, bar_h // 3)), headline_overlay[:90], fill=(245, 247, 250), font=font)
                 out_buf = io.BytesIO()
                 resized.save(out_buf, format="PNG", optimize=True)
                 out_bytes = out_buf.getvalue()
@@ -172,15 +190,17 @@ class CreativeStudioService:
 
         draw = ImageDraw.Draw(canvas)
         draw.rectangle([(0, 0), (dims[0], 14)], fill=accent)
-        draw.rectangle([(0, dims[1] - 210), (dims[0], dims[1])], fill=(13, 19, 29))
-        font = ImageFont.load_default()
-        draw.text((54, dims[1] - 185), brand_name.upper()[:40], fill=accent, font=font)
-        y_off = dims[1] - 150
-        for line in _wrap_text(title, max_chars=52)[:3]:
-            draw.text((54, y_off), line, fill=(244, 246, 249), font=font)
-            y_off += 28
+        draw.rectangle([(0, dims[1] - 240), (dims[0], dims[1])], fill=(13, 19, 29))
+        eyebrow_font = _scaled_font(24)
+        title_font = _scaled_font(44)
+        sub_font = _scaled_font(26)
+        draw.text((54, dims[1] - 216), brand_name.upper()[:40], fill=accent, font=eyebrow_font)
+        y_off = dims[1] - 176
+        for line in _wrap_text(title, max_chars=38)[:2]:
+            draw.text((54, y_off), line, fill=(244, 246, 249), font=title_font)
+            y_off += 52
         if subtitle:
-            draw.text((54, dims[1] - 54), subtitle[:95], fill=(168, 179, 196), font=font)
+            draw.text((54, dims[1] - 58), subtitle[:82], fill=(168, 179, 196), font=sub_font)
 
         out_buf = io.BytesIO()
         canvas.save(out_buf, format="PNG", optimize=True)
@@ -209,7 +229,9 @@ class CreativeStudioService:
     ) -> dict[str, Any]:
         dims = DIMENSION_PRESETS.get(preset, (1080, 1350))
         resolved_brand, brand_name, accent = self._resolve_brand_theme(user_id, workspace_id, brand_id, accent_hex)
-        font = ImageFont.load_default()
+        eyebrow_font = _scaled_font(26)
+        title_font = _scaled_font(34)
+        body_font = _scaled_font(44)
         created_assets: list[dict] = []
         total = len(slides)
 
@@ -218,12 +240,12 @@ class CreativeStudioService:
             draw = ImageDraw.Draw(canvas)
             draw.rectangle([(0, 0), (dims[0], 18)], fill=accent)
             draw.rectangle([(56, 72), (dims[0] - 56, dims[1] - 72)], outline=(44, 58, 79), width=3)
-            draw.text((92, 108), f"{brand_name.upper()}  •  SLIDE {idx}/{total}", fill=accent, font=font)
-            draw.text((92, 152), title[:72], fill=(182, 194, 212), font=font)
-            y_pos = 240
-            for line in _wrap_text(slide_text, max_chars=44):
-                draw.text((92, y_pos), line, fill=(244, 247, 250), font=font)
-                y_pos += 36
+            draw.text((92, 108), f"{brand_name.upper()}  •  SLIDE {idx}/{total}", fill=accent, font=eyebrow_font)
+            draw.text((92, 158), title[:48], fill=(182, 194, 212), font=title_font)
+            y_pos = 270
+            for line in _wrap_text(slide_text, max_chars=30):
+                draw.text((92, y_pos), line, fill=(244, 247, 250), font=body_font)
+                y_pos += 58
             out_buf = io.BytesIO()
             canvas.save(out_buf, format="PNG", optimize=True)
             asset = self.storage.store_bytes_directly(
@@ -243,4 +265,121 @@ class CreativeStudioService:
             "slide_count": len(created_assets),
             "asset_ids": [a["id"] for a in created_assets],
             "assets": created_assets,
+        }
+
+    async def _fetch_gemini_image(self, prompt: str, preset: str) -> bytes | None:
+        api_key = (self.config.gemini_api_key or "").strip()
+        if not api_key:
+            return None
+        aspect_map = {
+            "instagram_square": "1:1",
+            "instagram_portrait": "3:4",
+            "instagram_story": "9:16",
+            "facebook_feed": "16:9",
+            "linkedin_post": "16:9",
+            "youtube_thumbnail": "16:9",
+        }
+        aspect_ratio = aspect_map.get(preset, "3:4")
+        async with httpx.AsyncClient(timeout=45.0) as client:
+            resp = await client.post(
+                "https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict",
+                params={"key": api_key},
+                json={
+                    "instances": [{"prompt": prompt}],
+                    "parameters": {"sampleCount": 1, "aspectRatio": aspect_ratio},
+                },
+            )
+            if resp.status_code == 200:
+                preds = resp.json().get("predictions") or []
+                b64 = preds[0].get("bytesBase64Encoded") if preds else None
+                if b64:
+                    return base64.b64decode(b64)
+        return None
+
+    async def _fetch_pollinations_image(self, prompt: str, dims: tuple[int, int]) -> bytes | None:
+        encoded = urllib.parse.quote(prompt, safe="")
+        url = (
+            f"https://image.pollinations.ai/prompt/{encoded}"
+            f"?width={dims[0]}&height={dims[1]}&nologo=true&enhance=true"
+        )
+        async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+            resp = await client.get(url)
+            if resp.status_code == 200 and resp.content and resp.headers.get("content-type", "").startswith("image/"):
+                return resp.content
+        return None
+
+    async def generate_ai_image(
+        self,
+        *,
+        user_id: str,
+        workspace_id: str | None,
+        prompt: str,
+        preset: str = "instagram_portrait",
+        style: str = "editorial",
+        brand_id: str | None = None,
+        provider: str = "auto",
+        base_url: str = "",
+    ) -> dict[str, Any]:
+        """Generate an AI image for social publishing and save it to Media Library."""
+        dims = DIMENSION_PRESETS.get(preset)
+        if not dims:
+            raise HTTPException(400, f"Unknown dimension preset '{preset}'")
+
+        resolved_brand, brand_name, _ = self._resolve_brand_theme(user_id, workspace_id, brand_id, "#FF793D")
+        style_hints = {
+            "photorealistic": "photorealistic commercial photography, crisp natural lighting, high detail",
+            "editorial": "modern editorial brand photography, clean composition, studio lighting",
+            "minimal_product": "minimalist product showcase, soft shadows, clean modern backdrop",
+            "illustration": "clean modern vector editorial illustration, bold shapes, cohesive palette",
+            "cinematic": "cinematic 35mm film still, dramatic lighting, shallow depth of field",
+        }
+        full_prompt = f"{prompt.strip()}. Style: {style_hints.get(style, style_hints['editorial'])}. Brand context: {brand_name}. No watermarks."
+
+        if provider == "gemini" and not (self.config.gemini_api_key or "").strip():
+            raise HTTPException(400, "GEMINI_API_KEY is not configured for Gemini image generation")
+
+        raw_bytes: bytes | None = None
+        used_provider = ""
+        if provider in ("auto", "gemini"):
+            try:
+                raw_bytes = await self._fetch_gemini_image(full_prompt, preset)
+                if raw_bytes:
+                    used_provider = "gemini"
+            except Exception:
+                raw_bytes = None
+        if raw_bytes is None and provider in ("auto", "pollinations"):
+            try:
+                raw_bytes = await self._fetch_pollinations_image(full_prompt, dims)
+                if raw_bytes:
+                    used_provider = "pollinations"
+            except Exception:
+                raw_bytes = None
+
+        if not raw_bytes:
+            raise HTTPException(502, "AI image generation failed across available providers; please try again.")
+
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                fitted = ImageOps.fit(img.convert("RGB"), dims, method=Image.Resampling.LANCZOS)
+                out_buf = io.BytesIO()
+                fitted.save(out_buf, format="PNG", optimize=True)
+                out_bytes = out_buf.getvalue()
+        except Exception as exc:
+            raise HTTPException(400, f"Generated image could not be processed: {exc}") from exc
+
+        asset = self.storage.store_bytes_directly(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            brand_id=resolved_brand,
+            original_filename=f"ai_{used_provider}_{preset}_{dims[0]}x{dims[1]}.png",
+            declared_mime="image/png",
+            data=out_bytes,
+            base_url=base_url,
+        )
+        return {
+            "preset": preset,
+            "dimensions": f"{dims[0]}x{dims[1]}",
+            "provider": used_provider,
+            "style": style,
+            "asset": asset,
         }

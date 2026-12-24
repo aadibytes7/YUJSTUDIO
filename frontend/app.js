@@ -3852,6 +3852,93 @@ function renderCreative() {
       ` : ''}
     </section>
 
+    <!-- AI Image Studio (Text-to-Image for Social Channels) -->
+    <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
+      <div>
+        <h2>AI Image Studio</h2>
+        <p>Generate platform-sized brand visuals from a prompt (Gemini Imagen / free Pollinations fallback) and send straight to Review Queue</p>
+      </div>
+      <span class="tag good">${icon('sparkles')} Zero Extra Video Cost</span>
+    </div>
+
+    <div class="intel-grid-2" style="margin-top:12px;">
+      <section class="panel panel-pad">
+        <div class="eyebrow">TEXT-TO-IMAGE GENERATOR</div>
+        <form id="aiImageGenerateForm" class="form-stack" style="margin-top:10px;">
+          <div class="intel-grid-2">
+            <label class="form-label">Brand
+              <select name="brand_id">
+                ${getKnownBrands().map(b => {
+                  const { brand } = getBrandProfileFields(b);
+                  return `<option value="${e(brand.id)}" ${state.intelBrand === brand.id || state.intelBrand === b ? 'selected' : ''}>${e(brand.name)}</option>`;
+                }).join('')}
+              </select>
+            </label>
+            <label class="form-label">Visual Style
+              <select name="style">
+                <option value="editorial">Editorial Brand Photo</option>
+                <option value="photorealistic">Photorealistic Commercial</option>
+                <option value="minimal_product">Minimalist Product</option>
+                <option value="illustration">Modern Illustration</option>
+                <option value="cinematic">Cinematic 35mm</option>
+              </select>
+            </label>
+          </div>
+          <label class="form-label">Image Prompt
+            <textarea id="aiImagePromptInput" name="prompt" rows="3" required minlength="3" maxlength="1000" placeholder="e.g. Modern minimalist architectural concrete facade at golden hour, warm editorial sunlight, clean composition...">${e(state.aiImagePrompt || '')}</textarea>
+          </label>
+          <div class="intel-grid-2">
+            <label class="form-label">Platform Size Preset
+              <select name="preset">
+                <option value="instagram_portrait">Instagram Portrait (1080x1350)</option>
+                <option value="instagram_square">Instagram Square (1080x1080)</option>
+                <option value="instagram_story">Instagram Story / Cover (1080x1920)</option>
+                <option value="facebook_feed">Facebook Feed (1200x630)</option>
+                <option value="linkedin_post">LinkedIn Post (1200x627)</option>
+                <option value="youtube_thumbnail">YouTube Thumbnail (1280x720)</option>
+              </select>
+            </label>
+            <label class="form-label">AI Provider
+              <select name="provider">
+                <option value="auto">Auto (Gemini -> Free Pollinations)</option>
+                <option value="gemini">Gemini Imagen</option>
+                <option value="pollinations">Pollinations (Free)</option>
+              </select>
+            </label>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="submit" id="aiImageGenerateBtn" class="btn btn-primary btn-sm">${icon('sparkles')} Generate Image</button>
+            ${state.activeBrief ? `<button type="button" class="btn btn-subtle btn-sm" data-action="use-brief-for-image">Use Brief Visual Direction</button>` : ''}
+          </div>
+        </form>
+      </section>
+
+      <section class="panel panel-pad" style="display:flex; flex-direction:column; justify-content:space-between;">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="eyebrow">GENERATED IMAGE PREVIEW</div>
+            ${state.generatedImage ? `<span class="tag good">${e(state.generatedImage.provider || 'ai')} · ${e(state.generatedImage.dimensions || '')}</span>` : ''}
+          </div>
+          ${state.generatedImage?.asset?.preview_url ? `
+            <div style="margin-top:10px; border-radius:10px; overflow:hidden; border:1px solid var(--border-subtle); background:#0b1220; max-height:300px; display:flex; align-items:center; justify-content:center;">
+              <img src="${e(state.generatedImage.asset.preview_url)}" alt="AI generated image" style="max-width:100%; max-height:300px; object-fit:contain;" />
+            </div>
+            <div class="muted" style="font-size:12px; margin-top:8px; font-family:var(--font-mono);">Asset ID: ${e(state.generatedImage.asset.id)}</div>
+          ` : `
+            <div style="margin-top:14px; padding:42px 18px; text-align:center; border:1px dashed var(--border-subtle); border-radius:10px; color:var(--text-muted);">
+              ${icon('image')}
+              <div style="margin-top:8px; font-size:13.5px;">Your generated image will appear here, automatically sized for your target social platform and saved to Media Library.</div>
+            </div>
+          `}
+        </div>
+        ${state.generatedImage?.asset?.id ? `
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+            <button type="button" class="btn btn-primary btn-sm" data-action="send-generated-image-review">${icon('check')} Send to Review Queue</button>
+          </div>
+        ` : ''}
+      </section>
+    </div>
+
     <!-- Pillow Platform Asset Resize, Carousel Slides & Thumbnail Studio -->
     <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
       <div>
@@ -7563,6 +7650,46 @@ async function handleAction(btn) {
       }
       return;
     }
+    if (act === 'use-brief-for-image') {
+      const brief = state.activeBrief;
+      if (!brief) return toast('Generate a creative brief first', 'error');
+      const promptText = [brief.visual_direction, brief.concept].filter(Boolean).join('. ');
+      state.aiImagePrompt = promptText;
+      const input = document.getElementById('aiImagePromptInput');
+      if (input) input.value = promptText;
+      toast('Loaded visual direction from active brief.');
+      return;
+    }
+    if (act === 'send-generated-image-review') {
+      const gen = state.generatedImage;
+      if (!gen?.asset?.id) return toast('Generate an image first', 'error');
+      const caption = state.activeBrief?.caption || state.aiImagePrompt || 'AI-generated visual draft';
+      if (isDemo()) {
+        mutateDemo(d => {
+          d.content.unshift({
+            id: rid('draft'),
+            brand: gen.asset.brand_id || state.intelBrand || 'yuj-foundation',
+            caption,
+            content_type: 'image',
+            media_id: gen.asset.id,
+            preview_url: gen.asset.preview_url,
+            status: 'draft',
+            created_at: new Date().toISOString()
+          });
+        });
+        toast('Generated image added to Review Queue (demo).');
+        return navigate('reviews');
+      }
+      await sendJSON('/v1/content', {
+        brand: gen.asset.brand_id || null,
+        caption,
+        content_type: 'image',
+        media_id: gen.asset.id
+      }, 'POST');
+      await refreshAll(true);
+      toast('Generated image sent to Review Queue.');
+      return navigate('reviews');
+    }
     if (act === 'save-brief-draft') {
       const brief = state.activeBrief;
       if (!brief) return toast('Generate a creative brief first', 'error');
@@ -8671,6 +8798,45 @@ async function handleForm(form) {
       closeModal();
       await refreshAll(true);
       toast('New draft version saved (prior approval cleared).');
+      return;
+    }
+
+    if (form.id === 'aiImageGenerateForm') {
+      const prompt = String(obj.prompt || '').trim();
+      state.aiImagePrompt = prompt;
+      if (!prompt) throw new Error('Enter an image prompt first');
+      if (isDemo()) {
+        state.generatedImage = {
+          preset: obj.preset || 'instagram_portrait',
+          dimensions: '1080x1350',
+          provider: obj.provider === 'gemini' ? 'gemini' : 'pollinations',
+          asset: { id: rid('ast'), preview_url: 'assets/engine15-sample.png', brand_id: obj.brand_id || null }
+        };
+        render();
+        return toast('Demo preview: AI image generated.');
+      }
+      const btn = document.getElementById('aiImageGenerateBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Generating...'; }
+      try {
+        const res = await gatewayFetch('/api/v1/creative/generate-image', {
+          method: 'POST',
+          body: JSON.stringify({
+            prompt,
+            preset: obj.preset || 'instagram_portrait',
+            style: obj.style || 'editorial',
+            brand_id: obj.brand_id || null,
+            provider: obj.provider || 'auto'
+          })
+        });
+        state.generatedImage = res;
+        if (res?.asset?.id && res?.asset?.preview_url) {
+          state.media.set(res.asset.id, res.asset.preview_url);
+        }
+        render();
+        toast(`Generated ${res.dimensions} image via ${res.provider} (${res.asset?.id || ''}).`);
+      } finally {
+        if (btn) { btn.disabled = false; }
+      }
       return;
     }
 

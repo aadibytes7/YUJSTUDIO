@@ -3,7 +3,12 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from app.schemas.api import CarouselSlidesGenerateIn, ImageTransformIn, ThumbnailGenerateIn
+from app.schemas.api import (
+    CarouselSlidesGenerateIn,
+    ImageGenerateIn,
+    ImageTransformIn,
+    ThumbnailGenerateIn,
+)
 from app.security.auth import AuthService
 
 router = APIRouter(prefix="/api/v1/creative", tags=["creative"])
@@ -67,5 +72,24 @@ async def generate_carousel_slides_assets(request: Request, payload: CarouselSli
         preset=payload.preset,
         brand_id=payload.brand_id,
         accent_hex=payload.accent_hex,
+        base_url=base_url,
+    )
+
+
+@router.post("/generate-image")
+async def generate_ai_image_asset(request: Request, payload: ImageGenerateIn):
+    ctx = request.app.state.auth.require_session(request, write=True, capability="create_edit")
+    if payload.brand_id:
+        with request.app.state.db.session(ctx.user_id, workspace_id=ctx.workspace_id) as db:
+            AuthService.assert_brand_permission(db, ctx, payload.brand_id, "edit")
+    base_url = request.app.state.config.resolve_base_url(str(request.base_url))
+    return await request.app.state.creative.generate_ai_image(
+        user_id=ctx.user_id,
+        workspace_id=ctx.workspace_id,
+        prompt=payload.prompt,
+        preset=payload.preset,
+        style=payload.style,
+        brand_id=payload.brand_id,
+        provider=payload.provider,
         base_url=base_url,
     )

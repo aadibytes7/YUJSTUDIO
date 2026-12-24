@@ -220,6 +220,21 @@ class CarouselSlidesGenerateIn(BaseModel):
     accent_hex: str = Field(default="#FF793D", max_length=16)
 
 
+class ImageGenerateIn(BaseModel):
+    prompt: str = Field(min_length=3, max_length=1000)
+    preset: Literal[
+        "instagram_square",
+        "instagram_portrait",
+        "instagram_story",
+        "facebook_feed",
+        "linkedin_post",
+        "youtube_thumbnail",
+    ] = "instagram_portrait"
+    style: Literal["photorealistic", "editorial", "minimal_product", "illustration", "cinematic"] = "editorial"
+    brand_id: Optional[str] = Field(default=None, max_length=64)
+    provider: Literal["auto", "gemini", "pollinations"] = "auto"
+
+
 class CaptionSuggestIn(BaseModel):
     topic: str = Field(default="", max_length=300)
     brand: str = Field(default="", max_length=120)
