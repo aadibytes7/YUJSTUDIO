@@ -103,9 +103,11 @@ export function ensureQuickPublishDrawer() {
 
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <input type="text" id="qpHashtags" placeholder="#hashtags (3–7 focused tags)" style="flex:1;min-width:180px;" />
+          <button type="button" class="btn btn-sm btn-subtle" id="qpSaveTagsBtn" title="Save hashtags for this brand">Save Set</button>
           <button type="button" class="btn btn-sm btn-subtle" id="qpSuggestBtn">AI Caption &amp; Hashtags</button>
           <button type="button" class="btn btn-sm btn-subtle" id="qpScoreBtn">Score Quality</button>
         </div>
+        <div id="qpSavedTagsRow" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px;"></div>
         <div id="qpQualityBox" class="qp-status-card" hidden></div>
 
         <label class="form-label">
@@ -122,6 +124,7 @@ export function ensureQuickPublishDrawer() {
             Scheduled Date &amp; Time (<span id="qpTzLabel"></span>)
             <input type="datetime-local" id="qpScheduledAt" />
           </label>
+          <div id="qpBestTimesRow" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
         </div>
 
         <div id="qpStatusRegion">${renderPublishingStatus({ stage: 'IDLE' })}</div>
@@ -267,8 +270,75 @@ export function ensureQuickPublishDrawer() {
   });
   fileInput.addEventListener('change', () => handleFiles(fileInput.files));
 
+  const renderBestTimes = () => {
+    const row = dialog.querySelector('#qpBestTimesRow');
+    const dtInput = dialog.querySelector('#qpScheduledAt');
+    if (!row || !dtInput) return;
+    const tomorrow = new Date(Date.now() + 86400000);
+    const yyyy = tomorrow.getFullYear();
+    const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+    const dd = String(tomorrow.getDate()).padStart(2, '0');
+    const slots = [
+      { label: 'Morning 10:00', val: `${yyyy}-${mm}-${dd}T10:00` },
+      { label: 'Midday 13:00', val: `${yyyy}-${mm}-${dd}T13:00` },
+      { label: 'Prime 19:30', val: `${yyyy}-${mm}-${dd}T19:30` },
+    ];
+    row.innerHTML = `<span class="muted" style="font-size:11.5px;align-self:center;">Best slots:</span>` + slots.map(
+      (s) => `<button type="button" class="btn btn-sm btn-subtle qp-best-slot" data-val="${esc(s.val)}" style="font-size:11px;padding:3px 8px;">${esc(s.label)}</button>`
+    ).join('');
+    row.querySelectorAll('.qp-best-slot').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        dtInput.value = btn.getAttribute('data-val');
+      });
+    });
+  };
+
+  const renderSavedTags = () => {
+    const row = dialog.querySelector('#qpSavedTagsRow');
+    const brandId = dialog.querySelector('#qpBrandSelect')?.value || 'default';
+    if (!row) return;
+    let saved = [];
+    try {
+      saved = JSON.parse(localStorage.getItem(`yuj_hashtag_sets_${brandId}`) || '[]');
+    } catch {}
+    if (!Array.isArray(saved) || !saved.length) {
+      saved = ['#YUJStudio #MarketingIntelligence #Growth', '#ReelTips #ContentStrategy #CreatorEconomy'];
+    }
+    row.innerHTML = `<span class="muted" style="font-size:11.5px;align-self:center;">Saved sets:</span>` + saved.slice(0, 4).map(
+      (tags) => `<button type="button" class="btn btn-sm btn-subtle qp-tag-set" data-tags="${esc(tags)}" style="font-size:11px;padding:3px 8px;">${esc(tags.slice(0, 34))}${tags.length > 34 ? '…' : ''}</button>`
+    ).join('');
+    row.querySelectorAll('.qp-tag-set').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const hashEl = dialog.querySelector('#qpHashtags');
+        if (hashEl) hashEl.value = btn.getAttribute('data-tags') || '';
+      });
+    });
+  };
+
+  renderBestTimes();
+  renderSavedTags();
+  dialog.querySelector('#qpBrandSelect')?.addEventListener('change', renderSavedTags);
+  dialog.querySelector('#qpSaveTagsBtn')?.addEventListener('click', () => {
+    const val = (dialog.querySelector('#qpHashtags')?.value || '').trim();
+    if (!val) return;
+    const brandId = dialog.querySelector('#qpBrandSelect')?.value || 'default';
+    let saved = [];
+    try { saved = JSON.parse(localStorage.getItem(`yuj_hashtag_sets_${brandId}`) || '[]'); } catch {}
+    if (!Array.isArray(saved)) saved = [];
+    saved = [val, ...saved.filter((x) => x !== val)].slice(0, 5);
+    try { localStorage.setItem(`yuj_hashtag_sets_${brandId}`, JSON.stringify(saved)); } catch {}
+    renderSavedTags();
+  });
+
   timingSelect.addEventListener('change', () => {
     scheduleWrap.hidden = timingSelect.value !== 'schedule';
+    if (!scheduleWrap.hidden && !dialog.querySelector('#qpScheduledAt').value) {
+      const tomorrow = new Date(Date.now() + 86400000);
+      const yyyy = tomorrow.getFullYear();
+      const mm = String(tomorrow.getMonth() + 1).padStart(2, '0');
+      const dd = String(tomorrow.getDate()).padStart(2, '0');
+      dialog.querySelector('#qpScheduledAt').value = `${yyyy}-${mm}-${dd}T19:30`;
+    }
   });
 
   dialog.querySelector('#qpCloseBtn').addEventListener('click', () => dialog.close());
@@ -341,6 +411,18 @@ export function ensureQuickPublishDrawer() {
     }
     if (contentType === 'carousel' && selectedFiles.length < 2) {
       setStatus({ stage: 'FAILED', detail: 'Carousel posts require at least 2 files.' });
+      return;
+    }
+    if (contentType === 'reel' && selectedFiles.some((f) => !(f.type || '').startsWith('video/'))) {
+      setStatus({ stage: 'FAILED', detail: 'Instagram Reel format requires a video file (MP4/MOV), not an image.' });
+      return;
+    }
+    if (contentType === 'image' && selectedFiles.some((f) => (f.type || '').startsWith('video/'))) {
+      setStatus({ stage: 'FAILED', detail: 'Single Photo format cannot publish a video file. Switch format to Instagram Reel.' });
+      return;
+    }
+    if (caption.length > 2200) {
+      setStatus({ stage: 'FAILED', detail: `Caption is ${caption.length} chars; Instagram allows up to 2,200 characters.` });
       return;
     }
     if ((timing === 'now' || timing === 'schedule') && !accountIds.length) {

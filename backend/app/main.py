@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 
 from app.config.settings import Config, EnvMode
@@ -135,6 +136,7 @@ def create_app(settings: Config | None = None) -> FastAPI:
     )
 
     # Explicit CORS origins ONLY — never wildcard '*' with credentials
+    app.add_middleware(GZipMiddleware, minimum_size=1024)
     allowed_origins = config.allowed_origins
     if allowed_origins:
         app.add_middleware(
