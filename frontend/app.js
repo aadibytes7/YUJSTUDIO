@@ -1348,69 +1348,29 @@ async function refreshAll(quiet = false) {
         toast('Some live modules are unavailable: ' + failed.join(', '), 'error');
       }
 
-      // Render Command Center immediately with core data, then hydrate secondary modules in background
+      // Hydrate lightweight shell metadata immediately, and lazy-load tab-specific modules on demand
       (async () => {
         try {
           const [
             plansRes,
             prodRes,
             prodStatusRes,
-            learningData,
-            strategiesList,
             wksList,
             notifRes,
-            prefRes,
-            privRes,
-            monRes,
             creativeRes,
-            rendererRes,
-            ecoOffersRes,
-            ecoPersonasRes,
-            ecoEventsRes,
-            ecoFieldLeadsRes,
-            p2CrmRes,
-            p2TasksRes,
-            p2HandoffsRes,
-            p2LifecycleRes,
-            p3ChatsRes,
-            p3BudgetRes,
-            p3DashRes,
-            ecoDlqRes,
-            ecoCircuitsRes,
           ] = await Promise.allSettled([
             optionalRead(() => service('/v1/plans?limit=100'), [], 'plans'),
             optionalRead(() => service('/v1/production/jobs?limit=200'), [], 'production/jobs'),
             optionalRead(() => service('/v1/production/status'), { renderer_configured: false, counts: {} }, 'production/status'),
-            optionalRead(() => gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')), null, 'intelligence/learning'),
-            optionalRead(() => gatewayFetch('/api/v1/intelligence/strategies'), [], 'intelligence/strategies'),
             optionalRead(() => gatewayFetch('/api/v1/workspaces'), null, 'workspaces'),
             optionalRead(() => gatewayFetch('/api/v1/notifications'), null, 'notifications'),
-            optionalRead(() => gatewayFetch('/api/v1/notifications/preferences'), null, 'notifications/preferences'),
-            optionalRead(() => gatewayFetch('/api/v1/privacy/settings'), null, 'privacy/settings'),
-            optionalRead(() => gatewayFetch('/api/v1/admin/monitoring'), null, 'admin/monitoring'),
             !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/creative/status'), null, 'creative/status') : Promise.resolve(null),
-            env.rendererConfigured ? optionalRead(() => gatewayFetch('/api/renderer/v1/capabilities'), null, 'renderer/capabilities') : Promise.resolve(null),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/offers'), [], 'ecosystem/offers') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/personas'), [], 'ecosystem/personas') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/events?limit=50'), [], 'ecosystem/events') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/field-capture'), [], 'ecosystem/field-capture') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/crm'), [], 'operations-os/crm') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/field-tasks'), [], 'operations-os/field-tasks') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/handoffs/sales-pro'), [], 'operations-os/handoffs') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/operations-os/lifecycle'), [], 'operations-os/lifecycle') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/chatbot/conversations'), [], 'phase3/chatbot') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/cost-budget'), null, 'phase3/cost-budget') : Promise.resolve(null),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/phase3/dashboards/marketing'), null, 'phase3/dashboards') : Promise.resolve(null),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/dlq'), [], 'ecosystem/dlq') : Promise.resolve([]),
-            !isDemo() ? optionalRead(() => gatewayFetch('/api/v1/ecosystem/circuit-breakers'), { circuits: [] }, 'ecosystem/circuit-breakers') : Promise.resolve({ circuits: [] }),
           ]);
           if (plansRes.status === 'fulfilled') state.plans = normalizeListPayload(plansRes.value, 'plans');
           if (prodRes.status === 'fulfilled') state.production = normalizeListPayload(prodRes.value, 'production');
           if (prodStatusRes.status === 'fulfilled') {
             state.productionStatus = normalizeObjectPayload(prodStatusRes.value, { renderer_configured: false, counts: {} });
           }
-          if (learningData.status === 'fulfilled' && learningData.value) state.learning = learningData.value;
-          if (strategiesList.status === 'fulfilled' && Array.isArray(strategiesList.value)) state.strategies = strategiesList.value;
           if (wksList.status === 'fulfilled' && wksList.value) {
             state.workspaces = wksList.value.workspaces || [];
             state.workspaceId = wksList.value.active_workspace_id || state.workspaceId || state.workspaces[0]?.id || '';
@@ -1422,31 +1382,8 @@ async function refreshAll(quiet = false) {
             state.notifications = notifRes.value.notifications || [];
             state.notificationUnreadCount = notifRes.value.unread_count || 0;
           }
-          if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
-          if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
-          if (monRes.status === 'fulfilled' && monRes.value) {
-            state.auditData = {
-              monitoring: monRes.value.monitoring,
-              audit_logs: monRes.value.recent_activity || [],
-              account_history: monRes.value.account_history || [],
-              publishing_history: monRes.value.publishing_history || []
-            };
-          }
           if (creativeRes.status === 'fulfilled' && creativeRes.value) state.creativeCapabilities = creativeRes.value;
-          if (rendererRes.status === 'fulfilled' && rendererRes.value) state.renderer = rendererRes.value;
-          if (ecoOffersRes.status === 'fulfilled' && Array.isArray(ecoOffersRes.value)) state.ecosystemOffers = ecoOffersRes.value;
-          if (ecoPersonasRes.status === 'fulfilled' && Array.isArray(ecoPersonasRes.value)) state.ecosystemPersonas = ecoPersonasRes.value;
-          if (ecoEventsRes.status === 'fulfilled' && Array.isArray(ecoEventsRes.value)) state.ecosystemEvents = ecoEventsRes.value;
-          if (ecoFieldLeadsRes.status === 'fulfilled' && Array.isArray(ecoFieldLeadsRes.value)) state.ecosystemFieldLeads = ecoFieldLeadsRes.value;
-          if (p2CrmRes.status === 'fulfilled' && Array.isArray(p2CrmRes.value)) state.phase2Crm = p2CrmRes.value;
-          if (p2TasksRes.status === 'fulfilled' && Array.isArray(p2TasksRes.value)) state.phase2Tasks = p2TasksRes.value;
-          if (p2HandoffsRes.status === 'fulfilled' && Array.isArray(p2HandoffsRes.value)) state.phase2Handoffs = p2HandoffsRes.value;
-          if (p2LifecycleRes.status === 'fulfilled' && Array.isArray(p2LifecycleRes.value)) state.phase2Lifecycle = p2LifecycleRes.value;
-          if (p3ChatsRes.status === 'fulfilled' && Array.isArray(p3ChatsRes.value)) state.phase3Chats = p3ChatsRes.value;
-          if (p3BudgetRes.status === 'fulfilled' && p3BudgetRes.value) state.phase3Budget = p3BudgetRes.value;
-          if (p3DashRes.status === 'fulfilled' && p3DashRes.value) state.phase3Dashboard = p3DashRes.value;
-          if (ecoDlqRes.status === 'fulfilled' && Array.isArray(ecoDlqRes.value)) state.ecosystemDlq = ecoDlqRes.value;
-          if (ecoCircuitsRes.status === 'fulfilled' && Array.isArray(ecoCircuitsRes.value?.circuits)) state.ecosystemCircuits = ecoCircuitsRes.value.circuits;
+          await hydratePageModule(state.page, true);
           await resolveMedia();
           state.alertCount = (Array.isArray(state.ops.alerts) ? state.ops.alerts : []).length + state.content.filter(c => c?.status === 'draft').length + (state.notificationUnreadCount || 0);
           render();
@@ -6196,6 +6133,103 @@ function navigate(page) {
   if (page === 'calendar' && !isDemo()) {
     loadCalendar();
   }
+  if (!isDemo()) {
+    hydratePageModule(page).then(updated => {
+      if (updated && state.page === page) render();
+    });
+  }
+}
+
+async function hydratePageModule(page, force = false) {
+  if (isDemo()) return false;
+  state._tabHydratedAt = state._tabHydratedAt || {};
+  const now = Date.now();
+  const group = (page === 'intelligence' || page === 'planner' || page === 'creative') ? 'intelligence'
+    : (page === 'ecosystem') ? 'ecosystem'
+    : (page === 'operations') ? 'operations'
+    : (page === 'settings') ? 'settings'
+    : '';
+  if (!group) return false;
+  if (!force && state._tabHydratedAt[group] && (now - state._tabHydratedAt[group] < 30000)) {
+    return false;
+  }
+  state._tabHydratedAt[group] = now;
+  try {
+    if (group === 'intelligence') {
+      const [learningData, strategiesList] = await Promise.allSettled([
+        optionalRead(() => gatewayFetch('/api/v1/intelligence/learning' + (state.learningBrand && state.learningBrand !== 'all' ? `?brand_id=${encodeURIComponent(state.learningBrand)}` : '')), null, 'intelligence/learning'),
+        optionalRead(() => gatewayFetch('/api/v1/intelligence/strategies'), [], 'intelligence/strategies'),
+      ]);
+      if (learningData.status === 'fulfilled' && learningData.value) state.learning = learningData.value;
+      if (strategiesList.status === 'fulfilled' && Array.isArray(strategiesList.value)) state.strategies = strategiesList.value;
+      return true;
+    }
+    if (group === 'ecosystem') {
+      const [
+        ecoOffersRes, ecoPersonasRes, ecoEventsRes, ecoFieldLeadsRes,
+        p2CrmRes, p2TasksRes, p2HandoffsRes, p2LifecycleRes,
+        p3ChatsRes, p3BudgetRes, p3DashRes, ecoDlqRes, ecoCircuitsRes,
+      ] = await Promise.allSettled([
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/offers'), [], 'ecosystem/offers'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/personas'), [], 'ecosystem/personas'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/events?limit=50'), [], 'ecosystem/events'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/field-capture'), [], 'ecosystem/field-capture'),
+        optionalRead(() => gatewayFetch('/api/v1/operations-os/crm'), [], 'operations-os/crm'),
+        optionalRead(() => gatewayFetch('/api/v1/operations-os/field-tasks'), [], 'operations-os/field-tasks'),
+        optionalRead(() => gatewayFetch('/api/v1/operations-os/handoffs/sales-pro'), [], 'operations-os/handoffs'),
+        optionalRead(() => gatewayFetch('/api/v1/operations-os/lifecycle'), [], 'operations-os/lifecycle'),
+        optionalRead(() => gatewayFetch('/api/v1/phase3/chatbot/conversations'), [], 'phase3/chatbot'),
+        optionalRead(() => gatewayFetch('/api/v1/phase3/cost-budget'), null, 'phase3/cost-budget'),
+        optionalRead(() => gatewayFetch('/api/v1/phase3/dashboards/marketing'), null, 'phase3/dashboards'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/dlq'), [], 'ecosystem/dlq'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/circuit-breakers'), { circuits: [] }, 'ecosystem/circuit-breakers'),
+      ]);
+      if (ecoOffersRes.status === 'fulfilled' && Array.isArray(ecoOffersRes.value)) state.ecosystemOffers = ecoOffersRes.value;
+      if (ecoPersonasRes.status === 'fulfilled' && Array.isArray(ecoPersonasRes.value)) state.ecosystemPersonas = ecoPersonasRes.value;
+      if (ecoEventsRes.status === 'fulfilled' && Array.isArray(ecoEventsRes.value)) state.ecosystemEvents = ecoEventsRes.value;
+      if (ecoFieldLeadsRes.status === 'fulfilled' && Array.isArray(ecoFieldLeadsRes.value)) state.ecosystemFieldLeads = ecoFieldLeadsRes.value;
+      if (p2CrmRes.status === 'fulfilled' && Array.isArray(p2CrmRes.value)) state.phase2Crm = p2CrmRes.value;
+      if (p2TasksRes.status === 'fulfilled' && Array.isArray(p2TasksRes.value)) state.phase2Tasks = p2TasksRes.value;
+      if (p2HandoffsRes.status === 'fulfilled' && Array.isArray(p2HandoffsRes.value)) state.phase2Handoffs = p2HandoffsRes.value;
+      if (p2LifecycleRes.status === 'fulfilled' && Array.isArray(p2LifecycleRes.value)) state.phase2Lifecycle = p2LifecycleRes.value;
+      if (p3ChatsRes.status === 'fulfilled' && Array.isArray(p3ChatsRes.value)) state.phase3Chats = p3ChatsRes.value;
+      if (p3BudgetRes.status === 'fulfilled' && p3BudgetRes.value) state.phase3Budget = p3BudgetRes.value;
+      if (p3DashRes.status === 'fulfilled' && p3DashRes.value) state.phase3Dashboard = p3DashRes.value;
+      if (ecoDlqRes.status === 'fulfilled' && Array.isArray(ecoDlqRes.value)) state.ecosystemDlq = ecoDlqRes.value;
+      if (ecoCircuitsRes.status === 'fulfilled' && Array.isArray(ecoCircuitsRes.value?.circuits)) state.ecosystemCircuits = ecoCircuitsRes.value.circuits;
+      return true;
+    }
+    if (group === 'operations') {
+      const [monRes, ecoDlqRes, ecoCircuitsRes, rendererRes] = await Promise.allSettled([
+        optionalRead(() => gatewayFetch('/api/v1/admin/monitoring'), null, 'admin/monitoring'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/dlq'), [], 'ecosystem/dlq'),
+        optionalRead(() => gatewayFetch('/api/v1/ecosystem/circuit-breakers'), { circuits: [] }, 'ecosystem/circuit-breakers'),
+        env.rendererConfigured ? optionalRead(() => gatewayFetch('/api/renderer/v1/capabilities'), null, 'renderer/capabilities') : Promise.resolve(null),
+      ]);
+      if (monRes.status === 'fulfilled' && monRes.value) {
+        state.auditData = {
+          monitoring: monRes.value.monitoring,
+          audit_logs: monRes.value.recent_activity || [],
+          account_history: monRes.value.account_history || [],
+          publishing_history: monRes.value.publishing_history || []
+        };
+      }
+      if (ecoDlqRes.status === 'fulfilled' && Array.isArray(ecoDlqRes.value)) state.ecosystemDlq = ecoDlqRes.value;
+      if (ecoCircuitsRes.status === 'fulfilled' && Array.isArray(ecoCircuitsRes.value?.circuits)) state.ecosystemCircuits = ecoCircuitsRes.value.circuits;
+      if (rendererRes.status === 'fulfilled' && rendererRes.value) state.renderer = rendererRes.value;
+      return true;
+    }
+    if (group === 'settings') {
+      const [prefRes, privRes] = await Promise.allSettled([
+        optionalRead(() => gatewayFetch('/api/v1/notifications/preferences'), null, 'notifications/preferences'),
+        optionalRead(() => gatewayFetch('/api/v1/privacy/settings'), null, 'privacy/settings'),
+      ]);
+      if (prefRes.status === 'fulfilled' && prefRes.value) state.notificationPrefs = prefRes.value;
+      if (privRes.status === 'fulfilled' && privRes.value) state.privacySettings = privRes.value;
+      return true;
+    }
+  } catch {}
+  return false;
 }
 
 async function loadCalendar() {
@@ -6726,30 +6760,58 @@ function scheduleModal(contentId) {
   if (c.status !== 'approved') return toast('Only approved content can be scheduled', 'error');
   const brandMatches = state.accounts.filter(a => a.brand === c.brand && a.ready);
   const matching = brandMatches.length ? brandMatches : state.accounts.filter(a => a.ready);
+  const unready = state.accounts.filter(a => (!c.brand || a.brand === c.brand) && !a.ready);
+  const cType = String(c.content_type || 'image').toLowerCase();
+  const capLen = String(c.caption || '').length;
+  const compatWarnings = [];
+  if ((cType === 'image' || cType === 'text') && matching.some(a => String(a.platform || '').toLowerCase() === 'youtube')) {
+    compatWarnings.push('YouTube only supports video posts — uncheck YouTube accounts for image/text drafts.');
+  }
+  if (capLen > 2200 && matching.some(a => String(a.platform || '').toLowerCase() === 'instagram')) {
+    compatWarnings.push(`Caption is ${capLen} chars (Instagram limit is 2,200).`);
+  }
   const when = new Date(Date.now() + 86400000);
   when.setHours(18, 0, 0, 0);
   const localDateTime = `${localISO(when)}T18:00`;
 
   openModal('Schedule Approved Creative', `
-    <div class="notice info" style="margin-bottom:18px;">
+    <div class="notice info" style="margin-bottom:14px;">
       ${icon('check')} Creative is certified by human reviewer. A scheduled publishing job will be generated.
     </div>
+    ${compatWarnings.length ? `<div class="notice warn" style="margin-bottom:14px;">${compatWarnings.map(w => e(w)).join('<br/>')}</div>` : ''}
 
     <form id="scheduleForm" data-id="${e(contentId)}" class="form-stack">
       <label class="form-label">
         Scheduled Date & Time (Asia/Kolkata)
-        <input type="datetime-local" name="scheduled_at" value="${localDateTime}" required />
+        <input type="datetime-local" id="scheduleAtInput" name="scheduled_at" value="${localDateTime}" required />
+        <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;">
+          <span class="muted" style="font-size:12px;align-self:center;">Best slots:</span>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="apply-best-time" data-time="${localISO(when)}T10:00">Morning 10:00</button>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="apply-best-time" data-time="${localISO(when)}T13:00">Midday 13:00</button>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="apply-best-time" data-time="${localISO(when)}T19:30">Prime 19:30</button>
+        </div>
       </label>
 
       <div class="form-label">
         <span>Target Social Channel Accounts</span>
         <div style="display:grid; gap:10px; padding:14px; background:var(--bg-surface-elevated); border:1px solid var(--border-subtle); border-radius:var(--radius-md);">
-          ${matching.length ? matching.map(a => `
-            <label class="checkbox-line">
-              <input name="account_ids" type="checkbox" value="${e(a.id)}" checked />
+          ${matching.length ? matching.map(a => {
+            const plat = String(a.platform || '').toLowerCase();
+            const ytBlocked = plat === 'youtube' && (cType === 'image' || cType === 'text');
+            return `
+            <label class="checkbox-line" ${ytBlocked ? 'title="YouTube requires video content"' : ''}>
+              <input name="account_ids" type="checkbox" value="${e(a.id)}" ${ytBlocked ? '' : 'checked'} />
               <span>${e(a.label)} (${e(a.platform)})</span>
+              ${ytBlocked ? '<span class="tag warn" style="margin-left:auto;font-size:11px;">Video required</span>' : '<span class="tag good" style="margin-left:auto;font-size:11px;">Connected</span>'}
+            </label>`;
+          }).join('') : '<span class="muted">No eligible accounts found for this brand.</span>'}
+          ${unready.map(a => `
+            <label class="checkbox-line" style="opacity:0.6;cursor:not-allowed;" title="Reconnect in Connections & Settings">
+              <input type="checkbox" disabled />
+              <span>${e(a.label)} (${e(a.platform)})</span>
+              <span class="tag warn" style="margin-left:auto;font-size:11px;">Reconnect needed</span>
             </label>
-          `).join('') : '<span class="muted">No eligible accounts found for this brand.</span>'}
+          `).join('')}
         </div>
       </div>
 
@@ -7648,6 +7710,12 @@ async function handleAction(btn) {
         render();
         toast(`Applied ${variant.style} caption to brief`);
       }
+      return;
+    }
+    if (act === 'apply-best-time') {
+      const inp = document.getElementById('scheduleAtInput');
+      const val = el?.dataset?.time;
+      if (inp && val) inp.value = val;
       return;
     }
     if (act === 'use-brief-for-image') {
