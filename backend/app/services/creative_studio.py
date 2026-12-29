@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 import io
 import shutil
+import subprocess
+import tempfile
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -86,6 +88,7 @@ class CreativeStudioService:
             "thumbnail_generator": True,
             "ffmpeg_available": ffmpeg_ok,
             "ffprobe_available": ffprobe_ok,
+            "ffmpeg_image_to_reel_supported": ffmpeg_ok,
             "ai_image_generation_configured": bool(self.config.gemini_api_key),
             "ai_image_generation_supported": True,
             "ai_image_providers": (["gemini", "pollinations"] if self.config.gemini_api_key else ["pollinations"]),
@@ -383,3 +386,174 @@ class CreativeStudioService:
             "style": style,
             "asset": asset,
         }
+
+    def generate_image_to_reel(
+        self,
+        *,
+        user_id: str,
+        workspace_id: str | None,
+        media_asset_id: str,
+        hook_text: str = "",
+        cta_text: str = "",
+        duration_seconds: int = 6,
+        motion: str = "zoom_in",
+        brand_id: str | None = None,
+        accent_hex: str = "#FF793D",
+        base_url: str = "",
+    ) -> dict[str, Any]:
+        """Render a 9:16 vertical H.264 MP4 Reel from a static image using Pillow + ffmpeg."""
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            raise HTTPException(501, "ffmpeg is not available on this server to render MP4 Reels.")
+
+        dims = (1080, 1920)
+        src_asset, raw_bytes = self._load_asset_image_bytes(user_id, workspace_id, media_asset_id)
+        resolved_brand, brand_name, accent = self._resolve_brand_theme(
+            user_id, workspace_id, brand_id or src_asset.brand_id, accent_hex
+        )
+
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                canvas = ImageOps.fit(img.convert("RGB"), dims, method=Image.Resampling.LANCZOS)
+        except Exception as exc:
+            raise HTTPException(400, f"Could not decode source image: {exc}") from exc
+
+        draw = ImageDraw.Draw(canvas)
+        if hook_text.strip():
+            draw.rectangle([(48, 120), (dims[0] - 48, 390)], fill=(13, 19, 29))
+            draw.rectangle([(48, 120), (dims[0] - 48, 132)], fill=accent)
+            eyebrow_font = _scaled_font(26)
+            hook_font = _scaled_font(48)
+            draw.text((80, 154), brand_name.upper()[:36], fill=accent, font=eyebrow_font)
+            y_pos = 204
+            for line in _wrap_text(hook_text.strip(), max_chars=28)[:3]:
+                draw.text((80, y_pos), line, fill=(244, 247, 250), font=hook_font)
+                y_pos += 56
+
+        if cta_text.strip():
+            draw.rectangle([(48, dims[1] - 250), (dims[0] - 48, dims[1] - 110)], fill=(13, 19, 29))
+            draw.rectangle([(48, dims[1] - 250), (62, dims[1] - 110)], fill=accent)
+            cta_font = _scaled_font(34)
+            draw.text((84, dims[1] - 200), cta_text.strip()[:54], fill=(244, 247, 250), font=cta_font)
+
+        total_frames = max(90, int(duration_seconds) * 30)
+        if motion == "zoom_out":
+            zp = f"zoompan=z='if(lte(on,1),1.15,max(1.0,zoom-0.0008))':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s=1080x1920:fps=30"
+        elif motion == "pan_up":
+            zp = f"zoompan=z='1.12':x='iw/2-(iw/zoom/2)':y='max(0,ih-ih/zoom-on*0.6)':d={total_frames}:s=1080x1920:fps=30"
+        elif motion == "static":
+            zp = "scale=1080:1920"
+        else:
+            zp = f"zoompan=z='min(zoom+0.0008,1.15)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={total_frames}:s=1080x1920:fps=30"
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            frame_path = tmp / "frame.png"
+            out_path = tmp / "reel.mp4"
+            canvas.save(frame_path, format="PNG")
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-loop",
+                "1",
+                "-i",
+                str(frame_path),
+                "-vf",
+                f"scale=1200:2133,{zp}" if motion != "static" else zp,
+                "-t",
+                str(duration_seconds),
+                "-r",
+                "30",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(out_path),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60, check=False)
+            if proc.returncode != 0 or not out_path.is_file():
+                raise HTTPException(502, f"ffmpeg failed to render Reel: {(proc.stderr or '')[-200:]}")
+            mp4_bytes = out_path.read_bytes()
+
+        asset = self.storage.store_bytes_directly(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            brand_id=resolved_brand,
+            original_filename=f"reel_{motion}_{duration_seconds}s.mp4",
+            declared_mime="video/mp4",
+            data=mp4_bytes,
+            base_url=base_url,
+        )
+        return {
+            "dimensions": "1080x1920",
+            "duration_seconds": duration_seconds,
+            "motion": motion,
+            "asset": asset,
+        }
+
+    def auto_fit_video_bytes(
+        self,
+        *,
+        user_id: str,
+        workspace_id: str | None,
+        raw_bytes: bytes,
+        original_filename: str = "video.mp4",
+        max_duration: int = 90,
+        brand_id: str | None = None,
+        base_url: str = "",
+    ) -> dict[str, Any]:
+        """Transcode an incompatible video to H.264/AAC MP4 (min 720p width, capped duration) via ffmpeg."""
+        ffmpeg_bin = shutil.which("ffmpeg")
+        if not ffmpeg_bin:
+            raise HTTPException(501, "ffmpeg is not available on this server to auto-fit videos.")
+        if not raw_bytes:
+            raise HTTPException(400, "Empty video file.")
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            in_path = tmp / "input.bin"
+            out_path = tmp / "fitted.mp4"
+            in_path.write_bytes(raw_bytes)
+            cmd = [
+                ffmpeg_bin,
+                "-y",
+                "-i",
+                str(in_path),
+                "-t",
+                str(max_duration),
+                "-vf",
+                "scale='max(720,iw)':'-2'",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "fast",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-movflags",
+                "+faststart",
+                str(out_path),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+            if proc.returncode != 0 or not out_path.is_file():
+                raise HTTPException(400, f"Could not auto-fit video: {(proc.stderr or '')[-200:]}")
+            fitted_bytes = out_path.read_bytes()
+
+        stem = Path(original_filename).stem or "video"
+        asset = self.storage.store_bytes_directly(
+            user_id=user_id,
+            workspace_id=workspace_id,
+            brand_id=brand_id,
+            original_filename=f"{stem}_autofit.mp4",
+            declared_mime="video/mp4",
+            data=fitted_bytes,
+            base_url=base_url,
+        )
+        return {"max_duration": max_duration, "asset": asset}

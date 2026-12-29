@@ -128,6 +128,10 @@ export function ensureQuickPublishDrawer() {
         </div>
 
         <div id="qpStatusRegion">${renderPublishingStatus({ stage: 'IDLE' })}</div>
+        <div id="qpAutoFixWrap" hidden style="margin-top:8px;display:flex;align-items:center;gap:8px;">
+          <button type="button" class="btn btn-sm btn-primary" id="qpAutoFixBtn">Auto-Fix for Sharing</button>
+          <span class="muted" id="qpAutoFixHint" style="font-size:12px;"></span>
+        </div>
       </div>
 
       <div class="qp-drawer-foot">
@@ -155,6 +159,9 @@ export function ensureQuickPublishDrawer() {
   }
 
   let selectedFiles = [];
+  let pendingFixFile = null;
+  let pendingFixKind = '';
+  let preUploadedAsset = null;
   const dropzone = dialog.querySelector('#qpDropzone');
   const fileInput = dialog.querySelector('#qpFileInput');
   const previewBox = dialog.querySelector('#qpPreviewBox');
@@ -162,12 +169,42 @@ export function ensureQuickPublishDrawer() {
   const timingSelect = dialog.querySelector('#qpTimingMode');
   const scheduleWrap = dialog.querySelector('#qpScheduleWrap');
   const statusRegion = dialog.querySelector('#qpStatusRegion');
+  const autoFixWrap = dialog.querySelector('#qpAutoFixWrap');
+  const autoFixBtn = dialog.querySelector('#qpAutoFixBtn');
+  const autoFixHint = dialog.querySelector('#qpAutoFixHint');
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
   dialog.querySelector('#qpTzLabel').textContent = tz;
 
   const setStatus = (opts) => {
     statusRegion.innerHTML = renderPublishingStatus(opts);
   };
+
+  const autoFitImageFile = (file) => new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const targetW = 1080;
+      const targetH = img.naturalWidth >= img.naturalHeight ? 1080 : 1350;
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      const scale = Math.max(targetW / img.naturalWidth, targetH / img.naturalHeight);
+      const sw = targetW / scale;
+      const sh = targetH / scale;
+      const sx = (img.naturalWidth - sw) / 2;
+      const sy = (img.naturalHeight - sh) / 2;
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, targetW, targetH);
+      URL.revokeObjectURL(url);
+      canvas.toBlob((blob) => {
+        if (!blob) return reject(new Error('Could not encode auto-fitted image.'));
+        const stem = (file.name || 'image').replace(/\.[^.]+$/, '');
+        resolve(new File([blob], `${stem}_autofit.jpg`, { type: 'image/jpeg' }));
+      }, 'image/jpeg', 0.88);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not load image for auto-fit.')); };
+    img.src = url;
+  });
 
   const checkFileCompatibility = (file) => new Promise((resolve) => {
     const mime = (file.type || '').toLowerCase();
@@ -202,15 +239,15 @@ export function ensureQuickPublishDrawer() {
         const w = vid.videoWidth, h = vid.videoHeight, dur = vid.duration;
         URL.revokeObjectURL(url);
         if (Number.isFinite(dur) && (dur < 1 || dur > 180)) {
-          return resolve({ ok: false, error: `${file.name} duration (${dur.toFixed(1)}s) must be between 1s and 180s for Reels/Shorts.` });
+          return resolve({ ok: false, fixable: dur > 180, kind: 'video', error: `${file.name} duration (${dur.toFixed(1)}s) must be between 1s and 180s for Reels/Shorts.` });
         }
         if (w && h && (w < 320 || h < 320)) {
-          return resolve({ ok: false, error: `${file.name} resolution (${w}x${h}) is below 320x320px minimum.` });
+          return resolve({ ok: false, fixable: true, kind: 'video', error: `${file.name} resolution (${w}x${h}) is below 320x320px minimum.` });
         }
         const warn = Number.isFinite(dur) && dur > 90 ? `${file.name} is ${dur.toFixed(0)}s (YouTube Shorts allows up to 180s, Instagram Reels caps at 90s).` : null;
         resolve({ ok: true, warning: warn });
       };
-      vid.onerror = () => { URL.revokeObjectURL(url); resolve({ ok: false, error: `${file.name} uses an unsupported video codec or container.` }); };
+      vid.onerror = () => { URL.revokeObjectURL(url); resolve({ ok: false, fixable: true, kind: 'video', error: `${file.name} uses an unsupported video codec or container.` }); };
       vid.src = url;
     }
   });
@@ -219,6 +256,10 @@ export function ensureQuickPublishDrawer() {
     const candidates = Array.from(files || []).slice(0, 10);
     if (!candidates.length) return;
     submitBtn.disabled = true;
+    pendingFixFile = null;
+    pendingFixKind = '';
+    preUploadedAsset = null;
+    autoFixWrap.hidden = true;
     const warnings = [];
     for (const f of candidates) {
       const check = await checkFileCompatibility(f);
@@ -227,6 +268,16 @@ export function ensureQuickPublishDrawer() {
         previewBox.hidden = true;
         previewBox.innerHTML = '';
         setStatus({ stage: 'FAILED', detail: check.error });
+        const mime = (f.type || '').toLowerCase();
+        const isImg = /^image\/(jpeg|jpg|png|webp)$/.test(mime);
+        const isVid = /^video\//.test(mime) || check.kind === 'video';
+        if (isImg || check.fixable || isVid) {
+          pendingFixFile = f;
+          pendingFixKind = isImg ? 'image' : 'video';
+          autoFixWrap.hidden = false;
+          autoFixBtn.textContent = isImg ? 'Auto-Fit & Compress Image' : 'Auto-Fix Video (H.264 / 90s)';
+          autoFixHint.textContent = isImg ? 'Crops to 4:5 or 1:1 & compresses under 8 MB' : 'Transcodes via ffmpeg to H.264 MP4';
+        }
         return;
       }
       if (check.warning) warnings.push(check.warning);
@@ -250,6 +301,42 @@ export function ensureQuickPublishDrawer() {
       ? `<video src="${esc(objUrl)}" controls muted style="max-height:140px;border-radius:8px;"></video><div>${esc(first.name)} (${selectedFiles.length} file(s))</div>`
       : `<img src="${esc(objUrl)}" alt="Media preview" style="max-height:140px;border-radius:8px;object-fit:cover;" /><div>${esc(first.name)} (${selectedFiles.length} file(s))</div>`;
   };
+
+  autoFixBtn.addEventListener('click', async () => {
+    if (!pendingFixFile) return;
+    autoFixBtn.disabled = true;
+    autoFixBtn.textContent = 'Fixing...';
+    try {
+      if (pendingFixKind === 'image') {
+        const fixed = await autoFitImageFile(pendingFixFile);
+        await handleFiles([fixed]);
+      } else {
+        const fd = new FormData();
+        fd.append('file', pendingFixFile);
+        const resp = await fetch('/api/v1/creative/auto-fit-video?max_duration=90', {
+          method: 'POST',
+          body: fd,
+          credentials: 'include',
+        });
+        const data = await resp.json().catch(() => ({}));
+        if (!resp.ok || !data?.asset?.id) {
+          throw new Error(data?.detail || 'Video auto-fit failed');
+        }
+        preUploadedAsset = data.asset;
+        selectedFiles = [pendingFixFile];
+        typeSelect.value = 'reel';
+        autoFixWrap.hidden = true;
+        submitBtn.disabled = false;
+        previewBox.hidden = false;
+        previewBox.innerHTML = `<video src="${esc(data.asset.preview_url || '')}" controls muted style="max-height:140px;border-radius:8px;"></video><div>${esc(pendingFixFile.name)} (Auto-fitted MP4 ready)</div>`;
+        setStatus({ stage: 'IDLE', detail: `Video auto-fitted and ready (${data.asset.id}).` });
+      }
+    } catch (err) {
+      setStatus({ stage: 'FAILED', detail: err.message || 'Auto-fix failed' });
+    } finally {
+      autoFixBtn.disabled = false;
+    }
+  });
 
   dropzone.addEventListener('click', () => fileInput.click());
   dropzone.addEventListener('keydown', (ev) => {
@@ -405,7 +492,7 @@ export function ensureQuickPublishDrawer() {
     const language = dialog.querySelector('#qpLanguage')?.value || 'en';
     const accountIds = Array.from(dialog.querySelectorAll('input[name="qp_account_ids"]:checked')).map((el) => el.value);
 
-    if (!selectedFiles.length) {
+    if (!selectedFiles.length && !preUploadedAsset) {
       setStatus({ stage: 'FAILED', detail: 'Please attach at least one photo or video.' });
       return;
     }
@@ -413,7 +500,7 @@ export function ensureQuickPublishDrawer() {
       setStatus({ stage: 'FAILED', detail: 'Carousel posts require at least 2 files.' });
       return;
     }
-    if (contentType === 'reel' && selectedFiles.some((f) => !(f.type || '').startsWith('video/'))) {
+    if (contentType === 'reel' && !preUploadedAsset && selectedFiles.some((f) => !(f.type || '').startsWith('video/'))) {
       setStatus({ stage: 'FAILED', detail: 'Instagram Reel format requires a video file (MP4/MOV), not an image.' });
       return;
     }
@@ -432,14 +519,16 @@ export function ensureQuickPublishDrawer() {
 
     submitBtn.disabled = true;
     try {
-      const uploadedAssets = [];
-      for (const f of selectedFiles) {
-        const asset = await uploadMediaFile({
-          file: f,
-          onStage: (st) => setStatus({ stage: st, uploadPct: st === 'UPLOADING' ? 0 : null }),
-          onProgress: (pct) => setStatus({ stage: 'UPLOADING', uploadPct: pct }),
-        });
-        uploadedAssets.push(asset);
+      const uploadedAssets = preUploadedAsset ? [preUploadedAsset] : [];
+      if (!preUploadedAsset) {
+        for (const f of selectedFiles) {
+          const asset = await uploadMediaFile({
+            file: f,
+            onStage: (st) => setStatus({ stage: st, uploadPct: st === 'UPLOADING' ? 0 : null }),
+            onProgress: (pct) => setStatus({ stage: 'UPLOADING', uploadPct: pct }),
+          });
+          uploadedAssets.push(asset);
+        }
       }
 
       const draft = await createContentDraft({

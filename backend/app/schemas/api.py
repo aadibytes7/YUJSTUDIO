@@ -235,6 +235,16 @@ class ImageGenerateIn(BaseModel):
     provider: Literal["auto", "gemini", "pollinations"] = "auto"
 
 
+class ImageToReelIn(BaseModel):
+    media_asset_id: str = Field(min_length=3, max_length=64)
+    hook_text: str = Field(default="", max_length=140)
+    cta_text: str = Field(default="", max_length=100)
+    duration_seconds: int = Field(default=6, ge=3, le=30)
+    motion: Literal["zoom_in", "zoom_out", "pan_up", "static"] = "zoom_in"
+    brand_id: Optional[str] = Field(default=None, max_length=64)
+    accent_hex: str = Field(default="#FF793D", max_length=16)
+
+
 class CaptionSuggestIn(BaseModel):
     topic: str = Field(default="", max_length=300)
     brand: str = Field(default="", max_length=120)
