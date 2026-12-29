@@ -3876,6 +3876,73 @@ function renderCreative() {
       </section>
     </div>
 
+    <!-- Free FFmpeg Image-to-Reel Generator -->
+    <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
+      <div>
+        <h2>Image-to-Reel Maker (FFmpeg)</h2>
+        <p>Convert any AI Image Studio output or uploaded photo into a 9:16 vertical MP4 Reel / YouTube Short at \$0 video API cost</p>
+      </div>
+      <span class="tag good">${icon('video')} 9:16 Vertical MP4</span>
+    </div>
+
+    <div class="intel-grid-2" style="margin-top:12px;">
+      <section class="panel panel-pad">
+        <div class="eyebrow">MOTION &amp; HOOK OVERLAY</div>
+        <form id="imageToReelForm" class="form-stack" style="margin-top:10px;">
+          <div class="intel-grid-2">
+            <label class="form-label">Source Image Asset ID
+              <input type="text" id="reelSourceAssetId" name="media_asset_id" required value="${e(state.generatedImage?.asset?.id || '')}" placeholder="e.g. ast_... (auto-filled from AI Image)" />
+            </label>
+            <label class="form-label">Motion Preset
+              <select name="motion">
+                <option value="zoom_in">Slow Zoom In</option>
+                <option value="zoom_out">Slow Zoom Out</option>
+                <option value="pan_up">Vertical Pan Up</option>
+                <option value="static">Static Card</option>
+              </select>
+            </label>
+          </div>
+          <label class="form-label">Hook Text Overlay (Top Card, Optional)
+            <input type="text" name="hook_text" maxlength="140" value="${e(state.activeBrief?.hook || '')}" placeholder="e.g. 3 waterproofing checks before monsoon..." />
+          </label>
+          <div class="intel-grid-2">
+            <label class="form-label">CTA Footer (Optional)
+              <input type="text" name="cta_text" maxlength="100" value="${e(state.activeBrief?.cta || '')}" placeholder="e.g. Save this checklist" />
+            </label>
+            <label class="form-label">Duration (Seconds)
+              <input type="number" name="duration_seconds" min="3" max="30" value="6" />
+            </label>
+          </div>
+          <button type="submit" id="imageToReelBtn" class="btn btn-primary btn-sm">${icon('video')} Render 9:16 Reel (MP4)</button>
+        </form>
+      </section>
+
+      <section class="panel panel-pad" style="display:flex; flex-direction:column; justify-content:space-between;">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:center;">
+            <div class="eyebrow">RENDERED REEL PREVIEW</div>
+            ${state.generatedReel ? `<span class="tag good">${e(state.generatedReel.dimensions || '1080x1920')} · ${e(String(state.generatedReel.duration_seconds || 6))}s</span>` : ''}
+          </div>
+          ${state.generatedReel?.asset?.preview_url ? `
+            <div style="margin-top:10px; border-radius:10px; overflow:hidden; border:1px solid var(--border-subtle); background:#0b1220; max-height:300px; display:flex; align-items:center; justify-content:center;">
+              <video src="${e(state.generatedReel.asset.preview_url)}" controls muted playsinline style="max-width:100%; max-height:300px;"></video>
+            </div>
+            <div class="muted" style="font-size:12px; margin-top:8px; font-family:var(--font-mono);">Asset ID: ${e(state.generatedReel.asset.id)}</div>
+          ` : `
+            <div style="margin-top:14px; padding:42px 18px; text-align:center; border:1px dashed var(--border-subtle); border-radius:10px; color:var(--text-muted);">
+              ${icon('video')}
+              <div style="margin-top:8px; font-size:13.5px;">Generate an AI image above (or paste any Asset ID) and render a 9:16 MP4 Reel ready for Instagram &amp; YouTube Shorts.</div>
+            </div>
+          `}
+        </div>
+        ${state.generatedReel?.asset?.id ? `
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px;">
+            <button type="button" class="btn btn-primary btn-sm" data-action="send-generated-reel-review">${icon('check')} Send Reel to Review Queue</button>
+          </div>
+        ` : ''}
+      </section>
+    </div>
+
     <!-- Pillow Platform Asset Resize, Carousel Slides & Thumbnail Studio -->
     <div class="section-heading" style="display:flex; justify-content:space-between; align-items:center; margin-top:24px;">
       <div>
@@ -7728,6 +7795,36 @@ async function handleAction(btn) {
       toast('Loaded visual direction from active brief.');
       return;
     }
+    if (act === 'send-generated-reel-review') {
+      const reel = state.generatedReel;
+      if (!reel?.asset?.id) return toast('Render a Reel first', 'error');
+      const caption = state.activeBrief?.caption || state.aiImagePrompt || 'Image-to-Reel draft';
+      if (isDemo()) {
+        mutateDemo(d => {
+          d.content.unshift({
+            id: rid('draft'),
+            brand: reel.asset.brand_id || state.intelBrand || 'yuj-foundation',
+            caption,
+            content_type: 'reel',
+            media_id: reel.asset.id,
+            preview_url: reel.asset.preview_url,
+            status: 'draft',
+            created_at: new Date().toISOString()
+          });
+        });
+        toast('Generated Reel added to Review Queue (demo).');
+        return navigate('reviews');
+      }
+      await sendJSON('/v1/content', {
+        brand: reel.asset.brand_id || null,
+        caption,
+        content_type: 'reel',
+        media_id: reel.asset.id
+      }, 'POST');
+      await refreshAll(true);
+      toast('Generated Reel sent to Review Queue.');
+      return navigate('reviews');
+    }
     if (act === 'send-generated-image-review') {
       const gen = state.generatedImage;
       if (!gen?.asset?.id) return toast('Generate an image first', 'error');
@@ -8866,6 +8963,42 @@ async function handleForm(form) {
       closeModal();
       await refreshAll(true);
       toast('New draft version saved (prior approval cleared).');
+      return;
+    }
+
+    if (form.id === 'imageToReelForm') {
+      const mediaAssetId = String(obj.media_asset_id || '').trim();
+      if (!mediaAssetId) throw new Error('Enter a source image Asset ID first');
+      if (isDemo()) {
+        state.generatedReel = {
+          dimensions: '1080x1920',
+          duration_seconds: Number(obj.duration_seconds || 6),
+          motion: obj.motion || 'zoom_in',
+          asset: { id: rid('ast'), preview_url: 'assets/engine15-sample.png', brand_id: state.intelBrand || null }
+        };
+        render();
+        return toast('Demo preview: 9:16 Reel rendered.');
+      }
+      const btn = document.getElementById('imageToReelBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Rendering MP4...'; }
+      try {
+        const res = await gatewayFetch('/api/v1/creative/image-to-reel', {
+          method: 'POST',
+          body: JSON.stringify({
+            media_asset_id: mediaAssetId,
+            hook_text: String(obj.hook_text || '').trim(),
+            cta_text: String(obj.cta_text || '').trim(),
+            duration_seconds: Number(obj.duration_seconds || 6),
+            motion: obj.motion || 'zoom_in',
+            brand_id: state.intelBrand || null
+          })
+        });
+        state.generatedReel = res;
+        render();
+        toast(`Rendered ${res.dimensions} MP4 Reel (${res.asset?.id || ''}).`);
+      } finally {
+        if (btn) { btn.disabled = false; }
+      }
       return;
     }
 
