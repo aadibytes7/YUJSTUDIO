@@ -3347,6 +3347,7 @@ function renderPlanner() {
     `
       <button class="btn btn-subtle" data-action="edit-brand-profile" data-id="${e(activeBrandObj.id)}">${icon('sliders')} Brand Profile</button>
       <button class="btn btn-subtle" data-action="navigate" data-target="campaigns">${icon('target')} Switch Campaign</button>
+      <button class="btn btn-primary" data-action="open-bulk-auto-queue">${icon('calendar')} Bulk 7-Day Auto-Queue</button>
     `
   ) + `
     <!-- Brand Profile Grounding Banner (Strict Single-Brand Context) -->
@@ -4948,6 +4949,52 @@ function renderAnalytics() {
         </div>
       </div>
 
+      <!-- Unified Comment & Reply Inbox (YouTube + Meta) -->
+      <div class="perf-box" style="margin-top:18px;">
+        <div class="perf-box-head">
+          <div class="perf-box-title">
+            <h4>Unified Comment &amp; Reply Inbox</h4>
+            <p>Moderate live comments across YouTube, Instagram, and Facebook from one view</p>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${['all', 'youtube', 'instagram', 'facebook'].map(pf => `
+              <button type="button" class="btn btn-sm ${(state.inboxPlatform || 'all') === pf ? 'btn-primary' : 'btn-subtle'}" data-action="filter-inbox-platform" data-platform="${pf}">
+                ${pf === 'all' ? 'All Channels' : pf.charAt(0).toUpperCase() + pf.slice(1)}
+              </button>
+            `).join('')}
+          </div>
+        </div>
+        ${(() => {
+          const pf = state.inboxPlatform || 'all';
+          const publishedJobs = (state.jobs || [])
+            .filter(j => ['published', 'completed'].includes(String(j.status || '').toLowerCase()) || j.remote_post_id || j.permalink)
+            .filter(j => pf === 'all' || String(j.platform || '').toLowerCase() === pf)
+            .slice(0, 8);
+          if (!publishedJobs.length) {
+            return '<div class="muted" style="padding:18px; text-align:center;">No published posts found for this channel filter yet.</div>';
+          }
+          return `<div class="card-list">${publishedJobs.map(j => {
+            const plat = String(j.platform || 'instagram').toLowerCase();
+            const contentItem = (state.content || []).find(c => c.id === j.content_id);
+            const title = trunc(contentItem?.caption || j.caption || j.remote_post_id || 'Published post', 64);
+            return `
+              <div class="setting-row" style="gap:10px; flex-wrap:wrap;">
+                <div>
+                  <strong>${e(title)}</strong>
+                  <small>${e(plat.toUpperCase())} · ${e(j.account_label || j.account_id || '')} · ${j.published_at ? e(new Date(j.published_at).toLocaleString()) : 'Published'}</small>
+                </div>
+                <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                  ${plat === 'youtube' && j.remote_post_id && j.account_id ? `
+                    <button type="button" class="btn btn-sm btn-primary" data-action="yt-comments" data-account="${e(j.account_id)}" data-video="${e(j.remote_post_id)}">Comments &amp; AI Reply</button>
+                  ` : ''}
+                  ${j.permalink ? `<a class="btn btn-sm btn-subtle" href="${e(j.permalink)}" target="_blank" rel="noopener noreferrer">Open Post ↗</a>` : ''}
+                </div>
+              </div>
+            `;
+          }).join('')}</div>`;
+        })()}
+      </div>
+
       <!-- Bottom Intelligence Strip -->
       <div class="perf-bottom-strip">
         <div class="perf-bottom-strip-left">
@@ -6038,7 +6085,7 @@ function renderSettings() {
             <p>Connect official Instagram, Facebook Pages, LinkedIn &amp; YouTube accounts without storing passwords</p>
           </div>
         </div>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px;">
           ${[
             ['instagram', 'Connect Instagram', 'instagram'],
             ['facebook', 'Connect Facebook Page', 'facebook'],
@@ -6050,6 +6097,10 @@ function renderSettings() {
             </button>
           `).join('')}
         </div>
+        <div class="notice info" style="margin-bottom:14px; font-size:12.5px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <span><b>Adding a 2nd account?</b> Multiple Instagram, Facebook &amp; YouTube accounts are supported. Switch logins in your browser or copy the OAuth link into an Incognito window.</span>
+          <button type="button" class="btn btn-sm btn-subtle" data-action="copy-oauth-switch-link" data-platform="instagram">Copy IG Incognito Link</button>
+        </div>
         <div class="card-list">
           ${state.accounts.length ? state.accounts.map(a => `
             <div class="setting-row" style="gap:10px; flex-wrap:wrap;">
@@ -6058,6 +6109,15 @@ function renderSettings() {
                 <small>${e(brandName(a.brand))} · ${e(a.platform)} · Health: <b>${e(a.health_status || (a.ready ? 'healthy' : 'unknown'))}</b></small>
               </div>
               <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+                ${!isDemo() ? `
+                  <select class="account-brand-select" data-account-id="${e(a.id)}" aria-label="Assign brand to ${e(a.label)}" style="font-size:12px; padding:4px 8px; border-radius:6px;">
+                    ${getKnownBrands().map(b => {
+                      const { brand } = getBrandProfileFields(b);
+                      const isSel = a.brand === brand.id || a.brand_id === brand.id || a.brand === b;
+                      return `<option value="${e(brand.id)}" ${isSel ? 'selected' : ''}>${e(brand.name)}</option>`;
+                    }).join('')}
+                  </select>
+                ` : ''}
                 <span class="tag ${a.ready ? 'good' : 'warn'}">${a.ready ? 'Ready to Publish' : 'Needs Config'}</span>
                 ${!isDemo() ? `
                   <button type="button" class="btn btn-sm btn-subtle" data-action="check-account-health" data-id="${e(a.id)}">Health</button>
@@ -7013,8 +7073,15 @@ function bulkScheduleModal() {
         </div>
       </div>
       <div class="intel-grid-2">
-        <label class="form-label">First Slot Date &amp; Time <input type="datetime-local" name="start_at" value="${defaultLocal}" required /></label>
+        <label class="form-label">First Slot Date &amp; Time <input type="datetime-local" id="bulkStartAtInput" name="start_at" value="${defaultLocal}" required /></label>
         <label class="form-label">Hours Between Posts <input type="number" name="interval_hours" min="1" max="168" value="24" required /></label>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <span class="muted" style="font-size:12px; align-self:center;">Best daily slots:</span>
+        ${[['Morning 10:00', '10:00'], ['Midday 13:00', '13:00'], ['Prime 19:30', '19:30']].map(([lbl, tm]) => {
+          const dPart = String(defaultLocal).split('T')[0];
+          return `<button type="button" class="btn btn-sm btn-subtle" data-action="apply-bulk-best-time" data-time="${dPart}T${tm}">${lbl}</button>`;
+        }).join('')}
       </div>
       <div class="form-actions">
         <button type="button" class="btn btn-subtle" data-action="close-modal">Cancel</button>
@@ -7960,6 +8027,35 @@ async function handleAction(btn) {
     if (act === 'open-bulk-schedule') return bulkScheduleModal();
     if (act === 'upload-draft') return uploadModal();
     if (act === 'calendar-job') return jobModal(id);
+    if (act === 'open-bulk-auto-queue') {
+      return bulkScheduleModal();
+    }
+    if (act === 'apply-bulk-best-time') {
+      const inp = document.getElementById('bulkStartAtInput');
+      const val = btn.dataset?.time;
+      if (inp && val) inp.value = val;
+      return;
+    }
+    if (act === 'filter-inbox-platform') {
+      state.inboxPlatform = btn.dataset?.platform || 'all';
+      render();
+      return;
+    }
+    if (act === 'copy-oauth-switch-link') {
+      const plat = btn.dataset?.platform || 'instagram';
+      if (isDemo()) return toast('OAuth link copying requires Live mode on backend.', 'info');
+      const res = await gatewayFetch(`/api/v1/social/${encodeURIComponent(plat)}/oauth/start`, {
+        method: 'POST',
+        body: JSON.stringify({ brand_id: state.brandFilter !== 'all' ? state.brandFilter : null })
+      });
+      if (res?.authorization_url && typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(res.authorization_url);
+        toast('OAuth link copied — paste it into an Incognito/private window to connect a 2nd account.');
+      } else if (res?.authorization_url) {
+        toast('OAuth URL ready: ' + res.authorization_url);
+      }
+      return;
+    }
     if (act === 'connect-social-oauth') {
       const plat = btn.dataset?.platform || 'instagram';
       if (isDemo()) return toast(`${plat.toUpperCase()} official OAuth requires Live mode on backend.`, 'info');
@@ -9646,6 +9742,19 @@ if (typeof document !== 'undefined') {
   });
 
   document.addEventListener('change', ev => {
+    if (ev.target.classList?.contains('account-brand-select')) {
+      const accountId = ev.target.dataset?.accountId;
+      const brandId = ev.target.value;
+      if (!accountId || !brandId || isDemo()) return;
+      gatewayFetch(`/api/v1/accounts/${encodeURIComponent(accountId)}/assign-brand`, {
+        method: 'POST',
+        body: JSON.stringify({ brand_id: brandId })
+      }).then(() => {
+        toast('Updated account brand mapping.');
+        return refreshAll(true);
+      }).catch(err => toast(err.message || 'Could not assign brand', 'error'));
+      return;
+    }
     if (ev.target.id === 'intelHubBrandSelect') {
       state.intelBrand = ev.target.value;
       if (!isDemo() && state.intelBrand) {
